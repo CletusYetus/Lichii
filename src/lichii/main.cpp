@@ -223,7 +223,12 @@ int main(int argc, char* argv[]) {
         if (MainWindow::restart_requested) {
             // Started only now that this one has shut down, so the two never share the user folder.
             // No arguments: a game named at the first start isn't started again.
-            QProcess::startDetached(QCoreApplication::applicationFilePath(), {});
+            if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), {})) {
+                Spotlight::StartupPrompt::Notify(
+                    nullptr, Spotlight::StartupPrompt::Tone::Error,
+                    QObject::tr("Lichii could not restart"),
+                    QObject::tr("Open Lichii again to use the new home screen."));
+            }
         }
         return result;
     } catch (const std::exception& exception) {

@@ -159,6 +159,8 @@ private:
     void StartHold(int tile, HoldSource source);
     // The press ended before it counted as a hold: an ordinary press.
     void HoldReleased();
+    // The held tile is still the selected one, holding the same game.
+    bool HeldTileStill(int tile, const QString& path) const;
     void CancelHold();
     void StartEditing();
     void StopEditing();
@@ -253,6 +255,7 @@ private:
     QTimer hold_timer;           // A press held this long starts rearranging.
     QTimer hold_poll;            // Watches the controller's A button during a hold.
     int hold_tile = -1;
+    QString hold_path; // The pressed tile's game: a rebuild may put another in its place.
     HoldSource hold_source = HoldSource::None;
     Antic antic;
     QString missing_path; // The tile that walked or fell off, until its page is left.

@@ -9,14 +9,21 @@
 
 namespace Channel {
 
-// The settings window (or other modal dialog) opened over `window`, or nullptr.
+// The settings window (or other modal dialog) opened over `window`, or nullptr. A dialog opened
+// from such a dialog (a mapping dialog from the Controls page) counts too.
 inline QWidget* ModalOver(const QWidget* window) {
     QWidget* modal = QApplication::activeModalWidget();
-    if (modal == nullptr || modal->parentWidget() == nullptr ||
-        modal->parentWidget()->window() != window) {
+    if (modal == nullptr) {
         return nullptr;
     }
-    return modal;
+    for (const QWidget* owner = modal->parentWidget(); owner != nullptr;
+         owner = owner->parentWidget()) {
+        if (owner->window() == window) {
+            return modal;
+        }
+        owner = owner->window();
+    }
+    return nullptr;
 }
 
 // Moves through a dialog opened from the Channel home with controller keys: up and down step

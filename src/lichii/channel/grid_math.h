@@ -23,6 +23,22 @@ struct Shape {
     return {columns, rows};
 }
 
+// The Channel home's grid for a grid area of width x height: five by three when there is room,
+// fewer when tiles would get small. Asked-for columns (1-6) and rows (1-4) are kept while tiles
+// stay at least 70 x 50; 0 means fit to the window.
+[[nodiscard]] constexpr Shape FitShape(double width, double height, int want_columns,
+                                       int want_rows, int gap) {
+    const auto fit = [gap](double space, int least) {
+        return std::max(1, static_cast<int>((space + gap) / (least + gap)));
+    };
+    const int columns = want_columns > 0
+                            ? std::min(std::clamp(want_columns, 1, 6), fit(width, 70))
+                            : std::clamp(fit(width, 150), 1, 5);
+    const int rows = want_rows > 0 ? std::min(std::clamp(want_rows, 1, 4), fit(height, 50))
+                                   : std::clamp(fit(height, 100), 1, 3);
+    return {columns, rows};
+}
+
 [[nodiscard]] constexpr int PageSize(Shape shape) {
     return shape.columns * shape.rows;
 }

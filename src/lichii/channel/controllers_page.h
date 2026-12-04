@@ -93,7 +93,8 @@ private:
     void ConnectKeyboard(int player);
     // Rumbles the controller of the device described (engine, guid and port) for duration ms, or
     // until StopRumble when duration is negative.
-    void StartRumble(const std::string& device_params, qint64 duration);
+    // False when the controller has no rumble output.
+    bool StartRumble(const std::string& device_params, qint64 duration);
     void StopRumble(const std::string& device_params);
     void ToggleFind();
     void StopFind();

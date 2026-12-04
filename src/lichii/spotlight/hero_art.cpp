@@ -47,7 +47,10 @@ bool WriteFile(const QString& path, const auto& write) {
     return file.open(QIODevice::WriteOnly) && write(file) && file.commit();
 }
 
-QImage Store(u64 program_id, QImage image) {
+QImage Store(u64 program_id, QImage image, bool* written = nullptr) {
+    if (written != nullptr) {
+        *written = false;
+    }
     if (image.isNull()) {
         return {};
     }
@@ -55,9 +58,13 @@ QImage Store(u64 program_id, QImage image) {
         image = image.scaled(MaxSide, MaxSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
     image = image.convertToFormat(QImage::Format_RGB32);
-    if (!WriteFile(ArtPath(program_id, "jpg"),
-                   [&image](QSaveFile& file) { return image.save(&file, "JPG", 90); })) {
+    const bool ok = WriteFile(ArtPath(program_id, "jpg"),
+                              [&image](QSaveFile& file) { return image.save(&file, "JPG", 90); });
+    if (!ok) {
         LOG_WARNING(Frontend, "Cannot save the hero art of {:016X}", program_id);
+    }
+    if (written != nullptr) {
+        *written = ok;
     }
     return image;
 }
@@ -134,8 +141,9 @@ bool HeroArt::SetCustom(u64 program_id, const QImage& image) {
     if (program_id == 0 || image.isNull()) {
         return false;
     }
-    const QImage stored = Store(program_id, image);
-    if (stored.isNull() || !QFile::exists(ArtPath(program_id, "jpg"))) {
+    bool written = false;
+    const QImage stored = Store(program_id, image, &written);
+    if (stored.isNull() || !written) {
         return false;
     }
     QFile::remove(ArtPath(program_id, "none"));

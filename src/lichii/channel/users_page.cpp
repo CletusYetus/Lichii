@@ -7,6 +7,7 @@
 
 #include <QCoreApplication>
 #include <QDate>
+#include <QDateTime>
 #include <QLocale>
 #include <QDir>
 #include <QHash>
@@ -18,6 +19,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include "common/fs/path_util.h"
@@ -76,8 +78,12 @@ QHash<QString, QImage>& AvatarCache() {
 } // namespace
 
 QImage Avatar(const Common::UUID& uuid, int size) {
-    const QString key = QStringLiteral("%1:%2").arg(QString::fromStdString(uuid.FormattedString()))
-                            .arg(size);
+    // The file's time is in the key: Settings > Profiles writes pictures without telling us.
+    const QFileInfo file(AvatarFile(uuid));
+    const QString key = QStringLiteral("%1:%2:%3")
+                            .arg(QString::fromStdString(uuid.FormattedString()))
+                            .arg(size)
+                            .arg(file.exists() ? file.lastModified().toMSecsSinceEpoch() : 0);
     if (const auto it = AvatarCache().constFind(key); it != AvatarCache().cend()) {
         return *it;
     }
@@ -107,10 +113,9 @@ bool SaveAvatar(const Common::UUID& uuid, const QImage& source) {
     if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
         return false;
     }
-    if (QFile::exists(path) && !QFile::remove(path)) {
-        return false;
-    }
-    return square.save(path, "JPEG", 100);
+    // Written beside the old picture and swapped in only once it is complete.
+    QSaveFile file(path);
+    return file.open(QIODevice::WriteOnly) && square.save(&file, "JPEG", 100) && file.commit();
 }
 
 void EnsureAvatars(Service::Account::ProfileManager& manager) {
@@ -256,8 +261,15 @@ void UsersPage::PressCard(int card) {
             selected = static_cast<int>(*index);
         }
     }
-    // Pressing a user makes it the one games and menus use.
+    // Pressing a user makes it the one games and menus use, and the one open on the console.
+    const auto previous = manager.GetUser(Settings::values.current_user.GetValue());
     Settings::values.current_user = selected;
+    if (const auto chosen = manager.GetUser(static_cast<std::size_t>(selected))) {
+        if (previous && *previous != *chosen) {
+            manager.CloseUser(*previous);
+        }
+        manager.OpenUser(*chosen);
+    }
     emit Changed();
     update();
 }
@@ -407,7 +419,7 @@ void UsersPage::DeleteUser() {
     QMessageBox box(QMessageBox::Warning, tr("Delete user"),
                     tr("Delete %1?").arg(Users::Name(manager, *uuid)), QMessageBox::NoButton, this);
     box.setInformativeText(
-        tr("Every game save of this user is deleted from this PC. This cannot be undone."));
+        tr("The user and their picture are removed. Their game saves stay on this PC."));
     QPushButton* remove = box.addButton(tr("Delete user"), QMessageBox::DestructiveRole);
     QPushButton* cancel = box.addButton(QMessageBox::Cancel);
     box.setDefaultButton(cancel);
@@ -428,16 +440,17 @@ void UsersPage::DeleteUser() {
             Common::Nextendo::RevokeToken(client_id, token);
         }));
     }
-    manager.WriteUserSaveFile();
-    manager.ResetUserSaveFile();
-    QFile::remove(Users::AvatarFile(*uuid));
-    // The current user stays the same person when one before it goes.
+    // The current user stays the same person when one before it goes. Set before the reset,
+    // which opens the current user.
     const int current = static_cast<int>(Settings::values.current_user.GetValue());
     if (current == index) {
         Settings::values.current_user = 0;
     } else if (current > index) {
         Settings::values.current_user = current - 1;
     }
+    manager.WriteUserSaveFile();
+    manager.ResetUserSaveFile();
+    QFile::remove(Users::AvatarFile(*uuid));
     selected = std::clamp(selected, 0, std::max(0, UserCount() - 1));
     action = -1;
     emit Changed();

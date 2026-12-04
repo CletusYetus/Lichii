@@ -15,6 +15,24 @@ TEST_CASE("Channel grid shape follows the window", "[channel][grid]") {
     REQUIRE(ShapeFor(1100, 300).rows == 2);
 }
 
+TEST_CASE("Channel home grid fits the window and honours the settings", "[channel][grid]") {
+    // Automatic: five by three when there is room, fewer as the window shrinks, never zero.
+    REQUIRE(FitShape(1000, 600, 0, 0, 20).columns == 5);
+    REQUIRE(FitShape(1000, 600, 0, 0, 20).rows == 3);
+    REQUIRE(FitShape(400, 250, 0, 0, 20).columns == 2);
+    REQUIRE(FitShape(400, 250, 0, 0, 20).rows == 2);
+    REQUIRE(FitShape(100, 80, 0, 0, 20).columns == 1);
+    REQUIRE(FitShape(100, 80, 0, 0, 20).rows == 1);
+    // Asked-for columns and rows, up to six by four.
+    REQUIRE(FitShape(1000, 600, 6, 4, 20).columns == 6);
+    REQUIRE(FitShape(1000, 600, 6, 4, 20).rows == 4);
+    REQUIRE(FitShape(2000, 1000, 9, 9, 20).columns == 6);
+    REQUIRE(FitShape(2000, 1000, 9, 9, 20).rows == 4);
+    // A small grid area still shrinks what was asked for.
+    REQUIRE(FitShape(300, 150, 6, 4, 20).columns == 3);
+    REQUIRE(FitShape(300, 150, 6, 4, 20).rows == 2);
+}
+
 TEST_CASE("Channel always has two screens and grows with the games", "[channel][grid]") {
     REQUIRE(PageCount(0, {4, 3}) == 2);
     REQUIRE(PageCount(12, {4, 3}) == 2);

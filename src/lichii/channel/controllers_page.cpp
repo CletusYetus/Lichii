@@ -127,12 +127,13 @@ void PaintDevice(QPainter& p, const QRectF& area, Settings::ControllerType type,
     };
     // A cross pad as one outline.
     const auto dpad = [&](QPointF at, qreal s) {
-        QPainterPath cross;
-        cross.addRoundedRect(QRectF(at.x() - s * 0.5, at.y() - s * 1.5, s, s * 3), s * 0.2,
-                             s * 0.2);
-        cross.addRoundedRect(QRectF(at.x() - s * 1.5, at.y() - s * 0.5, s * 3, s), s * 0.2,
-                             s * 0.2);
-        p.drawPath(cross.simplified());
+        QPainterPath upright;
+        upright.addRoundedRect(QRectF(at.x() - s * 0.5, at.y() - s * 1.5, s, s * 3), s * 0.2,
+                               s * 0.2);
+        QPainterPath across;
+        across.addRoundedRect(QRectF(at.x() - s * 1.5, at.y() - s * 0.5, s * 3, s), s * 0.2,
+                              s * 0.2);
+        p.drawPath(upright.united(across));
     };
     const auto dot = [&](QPointF at, qreal r) { p.drawEllipse(at, r, r); };
     const auto rotated_ellipse = [](QPointF centre, qreal rx, qreal ry, qreal degrees) {
@@ -416,8 +417,8 @@ void ControllersPage::Shift(int direction) {
     const int to = Players::Shift(players, from, direction);
     if (to != from) {
         selected = to;
-        if (picked == from) {
-            picked = to;
+        if (picked == from || picked == to) {
+            picked = picked == from ? to : from;
         }
         if (finding_player == from || finding_player == to) {
             finding_player = finding_player == from ? to : from;
@@ -449,6 +450,13 @@ void ControllersPage::ToggleConnection(int player) {
                 }
             }
         }
+        // Another connected player may hold that controller now: it stays theirs.
+        for (int other = 0; plugged_in && other < Players::MaxPlayers; ++other) {
+            if (other != player && players[static_cast<std::size_t>(other)].connected &&
+                DeviceOf(other) == device) {
+                plugged_in = false;
+            }
+        }
         if (plugged_in) {
             players[static_cast<std::size_t>(player)].connected = true;
             StartRumble(device, JoinRumbleMs);
@@ -476,7 +484,7 @@ std::string ControllersPage::DeviceOf(int player) {
     return device.Serialize();
 }
 
-void ControllersPage::StartRumble(const std::string& device_params, qint64 duration) {
+bool ControllersPage::StartRumble(const std::string& device_params, qint64 duration) {
     const Common::ParamPackage source(device_params);
     Common::ParamPackage params;
     params.Set("engine", source.Get("engine", ""));
@@ -490,7 +498,7 @@ void ControllersPage::StartRumble(const std::string& device_params, qint64 durat
     }
     if (!rumble.device) {
         rumbles.erase(key);
-        return;
+        return false;
     }
     const qint64 now = clock.elapsed();
     // A search keeps going; a short buzz never cuts a search short.
@@ -501,6 +509,7 @@ void ControllersPage::StartRumble(const std::string& device_params, qint64 durat
     }
     rumble.resend = now + ResendMs;
     rumble.device->SetVibration(StrongVibration);
+    return true;
 }
 
 void ControllersPage::StopRumble(const std::string& device_params) {
@@ -528,9 +537,12 @@ void ControllersPage::ToggleFind() {
         !Settings::values.players.GetValue()[static_cast<std::size_t>(selected)].connected) {
         return;
     }
+    // The search shows only once the controller really rumbles.
+    if (!StartRumble(device, -1)) {
+        return;
+    }
     finding = device;
     finding_player = selected;
-    StartRumble(device, -1);
     update();
 }
 
@@ -694,8 +706,8 @@ void ControllersPage::PollPads() {
             }
         }
         if (!used) {
+            // `players` is the live list, so the next pad is checked against the new player.
             Join(pad.params);
-            break; // The rest are looked at next time, against the new player list.
         }
     }
     pads_primed = true;
@@ -1021,7 +1033,7 @@ void ControllersPage::paintEvent(QPaintEvent*) {
                    IsKeyboard(player) ? tr("Keyboard") : TypeName(player.controller_type));
         p.setPen(Theme::InkSoft());
         p.setFont(Theme::Font(13, 550));
-        const QString detail = tr("%1 · pointer by %2")
+        const QString detail = tr("%1 Â· pointer by %2")
                                    .arg(DeviceName(player),
                                         HasMotion(player) ? tr("gyro") : tr("stick"));
         p.drawText(QRectF(r.left() + 14, line1.bottom() + 2, r.width() - 28, 20), Qt::AlignCenter,

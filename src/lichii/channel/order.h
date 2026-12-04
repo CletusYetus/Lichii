@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <map>
 #include <numeric>
 #include <vector>
 
@@ -52,18 +53,25 @@ template <typename Str, typename TitleLess>
                                              TitleLess title_less) {
     std::vector<int> order(paths.size());
     std::iota(order.begin(), order.end(), 0);
-    const auto rank = [&](int index) -> int {
-        const auto& path = paths[static_cast<std::size_t>(index)];
+    // Each path's first place in `custom`, worked out once.
+    std::map<Str, int> place;
+    for (std::size_t i = 0; i < custom.size(); ++i) {
+        place.emplace(custom[i], static_cast<int>(i));
+    }
+    std::vector<int> ranks(paths.size());
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        const auto& path = paths[i];
         if (pinned != Str{} && path == pinned) {
-            return -1;
+            ranks[i] = -1;
+        } else if (const auto it = place.find(path); it != place.end()) {
+            ranks[i] = it->second;
+        } else {
+            ranks[i] = static_cast<int>(custom.size());
         }
-        const auto it = std::find(custom.begin(), custom.end(), path);
-        return it == custom.end() ? static_cast<int>(custom.size())
-                                  : static_cast<int>(it - custom.begin());
-    };
+    }
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
-        const int ra = rank(a);
-        const int rb = rank(b);
+        const int ra = ranks[static_cast<std::size_t>(a)];
+        const int rb = ranks[static_cast<std::size_t>(b)];
         if (ra != rb) {
             return ra < rb;
         }
@@ -81,9 +89,20 @@ template <typename Str, typename TitleLess>
                                                const Str& blank, TitleLess title_less) {
     std::vector<int> out;
     std::vector<bool> used(paths.size(), false);
+    // Where each path is, in order, so a repeated path takes its next copy: indexed once.
+    std::map<Str, std::vector<std::size_t>> where;
+    for (std::size_t i = paths.size(); i-- > 0;) {
+        where[paths[i]].push_back(i); // Backwards, so the first copy is at the back.
+    }
     const auto take = [&](const Str& path) {
-        for (std::size_t i = 0; i < paths.size(); ++i) {
-            if (!used[i] && paths[i] == path) {
+        const auto it = where.find(path);
+        if (it == where.end()) {
+            return false;
+        }
+        while (!it->second.empty()) {
+            const std::size_t i = it->second.back();
+            it->second.pop_back();
+            if (!used[i]) {
                 used[i] = true;
                 out.push_back(static_cast<int>(i));
                 return true;

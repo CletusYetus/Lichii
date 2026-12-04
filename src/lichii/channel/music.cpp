@@ -244,7 +244,7 @@ public:
                 fade.start();
             }
         }
-        return true;
+        return playing;
     }
 
     void Pause() {
@@ -301,9 +301,8 @@ public:
     void Update() {
         const bool game_on = home && game != 0 && UISettings::values.channel_game_music.GetValue();
         const QString game_file = game_on ? Art::MusicPath(game) : QString{};
-        if (!game_file.isEmpty()) {
-            game_track.Play(game_file);
-        } else {
+        const bool game_playing = !game_file.isEmpty() && game_track.Play(game_file);
+        if (!game_playing) {
             game_track.Close();
         }
 
@@ -312,7 +311,7 @@ public:
             menu_track.Close();
             return;
         }
-        if (!game_file.isEmpty()) {
+        if (game_playing) {
             // The game's music takes over; the menu music carries on after it.
             menu_track.Pause();
             return;

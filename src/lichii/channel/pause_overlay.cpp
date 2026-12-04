@@ -3,6 +3,7 @@
 
 #include <algorithm>
 
+#include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -33,7 +34,8 @@ PauseOverlay::PauseOverlay(QWidget* anchor_, const QString& game_title,
     // Queued: the controller reports presses while holding its own lock, and acting on one
     // (reconnecting players, opening settings, starting a game) takes that lock again.
     connect(navigation, &ControllerNavigation::TriggerKeyboardEvent, this, [this](Qt::Key key) {
-        if (isVisible()) {
+        // Controllers still report while another program is in front: only act when Lichii is.
+        if (isVisible() && QGuiApplication::applicationState() == Qt::ApplicationActive) {
             QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
             keyPressEvent(&press);
         }
@@ -227,9 +229,12 @@ void PauseOverlay::keyPressEvent(QKeyEvent* event) {
 }
 
 void PauseOverlay::mouseMoveEvent(QMouseEvent* event) {
-    focus_player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
+    const int player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
     const int tile = TileAt(Canvas::Map(this, event->position()));
-    if (tile >= 0 && tile != selected) {
+    // Player 1's A presses the focus, so other players' pointers don't move it; they press
+    // what they point at with their own A.
+    if (player == 0 && tile >= 0 && tile != selected) {
+        focus_player = player;
         selected = tile;
         Sounds::Hover();
         update();

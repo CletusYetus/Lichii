@@ -157,8 +157,8 @@ bool ConfirmLarge(QWidget* parent, const QString& path) {
     box.setIcon(QMessageBox::Warning);
     box.setWindowTitle(QObject::tr("Large Image"));
     box.setText(QObject::tr("This picture is large: %1.").arg(reasons.join(QObject::tr(", "))));
-    box.setInformativeText(QObject::tr("Large pictures take longer to load and use more memory. "
-                                       "Lichii scales it down when saving it. Continue?"));
+    box.setInformativeText(QObject::tr("Large pictures take longer to load and use more "
+                                       "memory. Continue?"));
     auto* go_on = box.addButton(QObject::tr("Continue"), QMessageBox::AcceptRole);
     auto* back = box.addButton(QObject::tr("Back"), QMessageBox::RejectRole);
     box.setDefaultButton(back);
@@ -172,12 +172,15 @@ QString AnimatedPath(u64 program_id, Slot slot) {
 }
 
 bool SetAnimated(u64 program_id, Slot slot, const QString& source) {
+    // An open movie keeps its file open, and Windows won't replace an open file.
+    Player::Instance().Reload();
     const bool ok = program_id != 0 && CopyTo(Stem(program_id, slot), AnimatedSuffixes, source);
     Player::Instance().Reload();
     return ok;
 }
 
 void ClearAnimated(u64 program_id, Slot slot) {
+    Player::Instance().Reload();
     if (program_id != 0) {
         RemoveAll(Stem(program_id, slot), AnimatedSuffixes);
     }
@@ -207,7 +210,11 @@ QString FontFamily() {
 bool SetFont(const QString& source) {
     UnloadFont();
     const bool copied = CopyTo(Folder() + QStringLiteral("/font"), FontSuffixes, source);
-    if (!copied || FontFamily().isEmpty()) {
+    if (!copied) {
+        // The earlier font file is untouched; FontFamily() loads it again when asked.
+        return false;
+    }
+    if (FontFamily().isEmpty()) {
         UnloadFont();
         RemoveAll(Folder() + QStringLiteral("/font"), FontSuffixes);
         return false;
@@ -238,7 +245,7 @@ void SetCustomOrder(const QStringList& paths) {
     }
 }
 
-QString MusicStem(u64 program_id) {
+static QString MusicStem(u64 program_id) {
     return Folder() + QStringLiteral("/%1_music")
                           .arg(QString::fromStdString(fmt::format("{:016X}", program_id)));
 }
@@ -278,12 +285,14 @@ QString BackgroundPath() {
 }
 
 bool SetBackground(const QString& source) {
+    Player::Instance().Reload();
     const bool ok = CopyTo(Folder() + QStringLiteral("/background"), BackgroundSuffixes, source);
     Player::Instance().Reload();
     return ok;
 }
 
 void ClearBackground() {
+    Player::Instance().Reload();
     RemoveAll(Folder() + QStringLiteral("/background"), BackgroundSuffixes);
     Player::Instance().Reload();
 }

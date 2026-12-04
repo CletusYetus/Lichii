@@ -323,6 +323,7 @@ void PointerLayer::Poll() {
         const Input& in = inputs[static_cast<std::size_t>(i)];
         if (!in.connected) {
             if (player.connected || player.visible) {
+                LeaveHover(i);
                 player = Player{};
                 repaint = true;
             }

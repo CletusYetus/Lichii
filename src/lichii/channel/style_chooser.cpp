@@ -232,6 +232,11 @@ QRect StyleChooser::CardRect(int index) const {
 }
 
 int StyleChooser::CardAt(QPoint position) const {
+    // The selected card is drawn 6 larger all round: it answers clicks there too.
+    if (selected >= 0 && selected < static_cast<int>(Order.size()) &&
+        CardRect(selected).adjusted(-6, -6, 6, 6).contains(position)) {
+        return selected;
+    }
     for (int i = 0; i < static_cast<int>(Order.size()); ++i) {
         if (CardRect(i).contains(position)) {
             return i;
@@ -309,7 +314,7 @@ void StyleChooser::paintEvent(QPaintEvent*) {
     p.setPen(Theme::InkSoft());
     p.setFont(Theme::Font(15, 500));
     p.drawText(QRect(0, title_y + 46, Canvas::IWidth(this), 26), Qt::AlignCenter,
-               tr("You can change it any time in Settings → Interface."));
+               tr("You can change it any time in Settings → General → Interface."));
 
     for (int i = 0; i < static_cast<int>(Order.size()); ++i) {
         const auto style = Order[static_cast<std::size_t>(i)];

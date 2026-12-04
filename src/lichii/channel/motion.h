@@ -54,13 +54,17 @@ inline void FadeIn(QWidget* widget, int ms = 200) {
 
 // Fades a page out, then deletes it. It takes no more input meanwhile.
 inline void FadeOutAndDelete(QWidget* widget, int ms = 160) {
+    if (widget == nullptr) {
+        return;
+    }
+    // Closing: no more clicks or keys, whether it fades or goes at once.
+    widget->setAttribute(Qt::WA_TransparentForMouseEvents);
+    widget->setFocusPolicy(Qt::NoFocus);
+    widget->clearFocus();
     if (!Enabled() || !widget->isVisible()) {
         widget->deleteLater();
         return;
     }
-    widget->setAttribute(Qt::WA_TransparentForMouseEvents);
-    widget->setFocusPolicy(Qt::NoFocus);
-    widget->clearFocus();
     widget->setGraphicsEffect(nullptr);
     Detail::Fade(widget, 1.0, 0.0, ms, true);
 }

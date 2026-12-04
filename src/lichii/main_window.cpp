@@ -3369,6 +3369,7 @@ bool MainWindow::OnShutdownBegin() {
 
     QtCommon::system->SetShuttingDown(true);
     status_bar_update_timer.stop();
+    resume_timer.stop();
     LOG_INFO(Frontend, "Shutdown requested; waiting for emulation thread");
     discord_rpc->Pause();
 
@@ -4936,9 +4937,7 @@ void MainWindow::SetHomeFullscreen(bool fullscreen) {
             }
         }
     }
-    const QSignalBlocker blocker(ui->action_Fullscreen);
-    ui->action_Fullscreen->setChecked(fullscreen);
-    UISettings::values.fullscreen = fullscreen;
+    // The window only: the in-game fullscreen action and its saved preference stay as they are.
 }
 
 void MainWindow::ToggleFullscreen() {
@@ -5083,7 +5082,10 @@ void MainWindow::ToggleWindowMode() {
         render_window->BackupGeometry();
         ui->horizontalLayout->addWidget(render_window);
         render_window->setFocusPolicy(Qt::StrongFocus);
-        if (emulation_running) {
+        if (emulation_running && game_suspended) {
+            // Suspended: the Channel home stays; ResumeSuspended() shows the game again.
+            render_window->setVisible(false);
+        } else if (emulation_running) {
             render_window->setVisible(true);
             render_window->setFocus();
             SetHomeInlineEmulation(true);
@@ -5094,7 +5096,7 @@ void MainWindow::ToggleWindowMode() {
         ui->horizontalLayout->removeWidget(render_window);
         render_window->setParent(nullptr);
         render_window->setFocusPolicy(Qt::NoFocus);
-        if (emulation_running) {
+        if (emulation_running && !game_suspended) {
             render_window->setVisible(true);
             render_window->RestoreGeometry();
             SetHomeInlineEmulation(false);
@@ -5532,7 +5534,7 @@ void MainWindow::PollGuideButton() {
     guide_was_down = guide;
 
     // Fallback that works when another program takes the logo button: hold Minus + Plus.
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const qint64 now = SteadyNowMs();
     if (chord && UISettings::values.pause_menu_chord.GetValue()) {
         if (chord_since < 0) {
             chord_since = now;
@@ -5618,7 +5620,7 @@ void MainWindow::ResumeFromPause() {
         render_window->setFocus();
     }
     // Wait for the press that chose Resume to end, so it never reaches the game.
-    resume_wait_start = QDateTime::currentMSecsSinceEpoch();
+    resume_wait_start = SteadyNowMs();
     resume_timer.start();
 }
 
@@ -5632,7 +5634,7 @@ void MainWindow::ResumeWhenButtonsReleased() {
                     controller->GetHomeButtons().home != 0;
         }
     }
-    if (held && QDateTime::currentMSecsSinceEpoch() - resume_wait_start < 1500) {
+    if (held && SteadyNowMs() - resume_wait_start < 1500) {
         return;
     }
     resume_timer.stop();
@@ -5746,9 +5748,12 @@ void MainWindow::ShowGuideButtonTip() {
     UISettings::values.guide_button_tip_shown = true;
     Spotlight::StartupPrompt::Notify(
         this, Spotlight::StartupPrompt::Tone::Info, tr("The logo button opens the pause menu"),
-        tr("Another program may take the controller's logo button first.\n\n%1\n\nHolding "
-           "Minus and Plus for a second always works.")
-            .arg(takers.join(QStringLiteral("\n\n"))));
+        tr("Another program may take the controller's logo button first.\n\n%1\n\n%2")
+            .arg(takers.join(QStringLiteral("\n\n")),
+                 UISettings::values.pause_menu_chord.GetValue()
+                     ? tr("Holding Minus and Plus for a second always works.")
+                     : tr("Turn on Settings > Channel UI settings > Pause menu shortcut to open "
+                          "it by holding Minus and Plus for a second.")));
 }
 
 void MainWindow::SetGridView() {
@@ -5941,6 +5946,9 @@ void MainWindow::OnConfigure() {
     };
 
     configure_dialog.SetArtworkGames(ArtworkGames(game_list->GetModel()));
+    connect(game_list, &GameList::PopulatingCompleted, &configure_dialog, [this, &configure_dialog] {
+        configure_dialog.SetArtworkGames(ArtworkGames(game_list->GetModel()));
+    });
     connect(&configure_dialog, &ConfigureDialog::CustomArtworkChanged, game_list,
             &GameList::OnCustomArtworkChanged);
     if (std::exchange(open_controls_next, false)) {
@@ -5954,6 +5962,13 @@ void MainWindow::OnConfigure() {
         configure_dialog.RestoreInputConfiguration();
         if (restore_background_tone()) {
             UpdateUITheme();
+        }
+        // Artwork changes are saved at once, even when Settings is cancelled.
+        if (UISettings::values.is_game_list_reload_pending.exchange(false)) {
+            game_list->PopulateAsync(UISettings::values.game_dirs);
+        }
+        if (channel_home) {
+            channel_home->Refresh();
         }
         return;
     }
@@ -8313,6 +8328,7 @@ void MainWindow::UpdateVolumeUI() {
     mute_action->setText(muted ? tr("Unmute") : tr("Mute"));
     mute_action->setChecked(muted);
     ingame_menu->SetVolume(value, muted);
+    RefreshClassicStatusBar();
 }
 
 void MainWindow::UpdateStatusButtons() {

@@ -34,7 +34,7 @@ bool SteamRunning() {
 bool GameBarTakesGuide() {
 #ifdef _WIN32
     // Windows' own default is on when the value is missing.
-    const QSettings game_bar(QStringLiteral("HKEY_CURRENT_USER\Software\Microsoft\GameBar"),
+    const QSettings game_bar(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\GameBar"),
                              QSettings::NativeFormat);
     return game_bar.value(QStringLiteral("UseNexusForGameBarEnabled"), 1).toInt() != 0;
 #else

@@ -2540,7 +2540,6 @@ void ConfigurePerGame::OnDetectNupIcon() {
 
 bool ConfigurePerGame::SaveCustomMetadata(bool show_error) {
     if (remove_custom_icon) {
-        Channel::Art::ClearAnimated(title_id, Channel::Art::Slot::Icon);
         if (!QtCommon::Game::RemoveCustomArtwork(title_id)) {
             if (show_error) {
                 ShowArtworkProblem(tr("The artwork could not be removed. Game Settings remains "
@@ -2549,6 +2548,8 @@ bool ConfigurePerGame::SaveCustomMetadata(bool show_error) {
             }
             return false;
         }
+        // The moving copy goes only once the icon itself is gone.
+        Channel::Art::ClearAnimated(title_id, Channel::Art::Slot::Icon);
         remove_custom_icon = false;
         has_custom_icon = false;
         UpdateRemoveIconButton();
@@ -2581,7 +2582,19 @@ bool ConfigurePerGame::SaveCustomMetadata(bool show_error) {
         if (pending_moving_icon.isEmpty()) {
             Channel::Art::ClearAnimated(title_id, Channel::Art::Slot::Icon);
         } else {
-            Channel::Art::SetAnimated(title_id, Channel::Art::Slot::Icon, pending_moving_icon);
+            if (!Channel::Art::SetAnimated(title_id, Channel::Art::Slot::Icon,
+                                           pending_moving_icon)) {
+                // No old animation left beside the new icon.
+                Channel::Art::ClearAnimated(title_id, Channel::Art::Slot::Icon);
+                pending_moving_icon.clear();
+                if (show_error) {
+                    ShowArtworkProblem(tr("The icon was saved, but its animation could not be. "
+                                          "Game Settings remains open so you can select the GIF "
+                                          "again."),
+                                       true);
+                }
+                return false;
+            }
             pending_moving_icon.clear();
         }
     }

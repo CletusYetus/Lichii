@@ -114,9 +114,15 @@ void CollectGames(const QStandardItem* parent, QList<Tile>& out, QSet<QString>& 
     }
 }
 
-// Paths compare the same however their separators and letter case were written.
+// Paths compare the same however their separators were written, and their letter case where the
+// file system ignores it.
 QString PathKey(const QString& path) {
-    return QDir::cleanPath(QDir::fromNativeSeparators(path)).toCaseFolded();
+    const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(path));
+#ifdef _WIN32
+    return clean.toCaseFolded();
+#else
+    return clean;
+#endif
 }
 
 // Fills rect with the picture, cropped to its shape; scaled once and kept in the picture cache.
@@ -433,9 +439,10 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
     hold_timer.setInterval(550);
     connect(&hold_timer, &QTimer::timeout, this, [this] {
         const int tile = hold_tile;
+        const QString path = hold_path;
         const HoldSource source = hold_source;
         CancelHold();
-        if (tile < 0 || tile != selected || (source == HoldSource::Pad && !PadAHeld())) {
+        if (!HeldTileStill(tile, path) || (source == HoldSource::Pad && !PadAHeld())) {
             return;
         }
         StartEditing();
@@ -500,13 +507,13 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
         if (!isVisible() || (input_allowed && !input_allowed())) {
             return;
         }
-        if (!isActiveWindow()) {
-            ForwardToDialog(key);
+        if (intro_page) {
+            // Any button skips the startup animation, which is a window of its own in front.
+            intro_page->Skip();
             return;
         }
-        if (intro_page) {
-            // Any button skips the startup animation.
-            intro_page->Skip();
+        if (!isActiveWindow()) {
+            ForwardToDialog(key);
             return;
         }
         QWidget* target = controllers   ? static_cast<QWidget*>(controllers.data())
@@ -552,6 +559,8 @@ void Home::ForwardToDialog(Qt::Key key) {
 }
 
 Home::~Home() {
+    // The intro is a window of its own that reads this page's logo position.
+    delete intro_page.data();
     Music::SetHome(false);
     navigation->UnloadController();
 }
@@ -655,25 +664,10 @@ Grid::Shape Home::Shape() const {
     // Five tiles across and three down, like a wall of TV channels; a smaller window drops
     // columns and rows so every tile keeps a usable size.
     // Settings can ask for a number of columns and rows; they still shrink to what fits.
-    constexpr int MinTileWidth = 150;
-    constexpr int MinTileHeight = 100;
-    constexpr int SmallestTileWidth = 70;
-    constexpr int SmallestTileHeight = 50;
     const QRectF area = GridArea();
-    const auto fit = [](qreal space, int least) {
-        return std::max(1, static_cast<int>((space + Gap) / (least + Gap)));
-    };
-    const int want_columns = UISettings::values.channel_grid_columns.GetValue();
-    const int want_rows = UISettings::values.channel_grid_rows.GetValue();
-    const int columns =
-        want_columns > 0
-            ? std::min(std::clamp(want_columns, 1, 6), fit(area.width(), SmallestTileWidth))
-            : std::clamp(fit(area.width(), MinTileWidth), 1, 5);
-    const int rows =
-        want_rows > 0
-            ? std::min(std::clamp(want_rows, 1, 4), fit(area.height(), SmallestTileHeight))
-            : std::clamp(fit(area.height(), MinTileHeight), 1, 3);
-    return {columns, rows};
+    return Grid::FitShape(area.width(), area.height(),
+                          UISettings::values.channel_grid_columns.GetValue(),
+                          UISettings::values.channel_grid_rows.GetValue(), Gap);
 }
 
 bool Home::Compact() const {
@@ -943,10 +937,19 @@ void Home::PageBy(int delta) {
     const int entry = Grid::EnterPage(page, selected % Grid::PageSize(shape),
                                       static_cast<int>(tiles.size()), shape);
     if (entry >= 0) {
-        selected = entry;
-    } else if (zone == Zone::Grid) {
-        // An empty screen: the focus waits on the arrow that leads back.
-        zone = delta > 0 ? Zone::LeftArrow : Zone::RightArrow;
+        if (entry != selected) {
+            selected = entry;
+            // The newly selected game's music, as Select() does.
+            Music::SetGame(0);
+            music_timer.start();
+        }
+    } else {
+        Music::SetGame(0);
+        music_timer.stop();
+        if (zone == Zone::Grid) {
+            // An empty screen: the focus waits on the arrow that leads back.
+            zone = delta > 0 ? Zone::LeftArrow : Zone::RightArrow;
+        }
     }
     update();
 }
@@ -1603,6 +1606,7 @@ void Home::keyReleaseEvent(QKeyEvent* event) {
 
 void Home::StartHold(int tile, HoldSource source) {
     hold_tile = tile;
+    hold_path = tile >= 0 && tile < tiles.size() ? tiles[tile].path : QString{};
     hold_source = source;
     hold_timer.start();
     if (source == HoldSource::Pad) {
@@ -1614,13 +1618,19 @@ void Home::CancelHold() {
     hold_timer.stop();
     hold_poll.stop();
     hold_tile = -1;
+    hold_path.clear();
     hold_source = HoldSource::None;
+}
+
+bool Home::HeldTileStill(int tile, const QString& path) const {
+    return tile >= 0 && tile == selected && tile < tiles.size() && tiles[tile].path == path;
 }
 
 void Home::HoldReleased() {
     const int tile = hold_tile;
+    const QString path = hold_path;
     CancelHold();
-    if (tile >= 0 && tile == selected && zone == Zone::Grid) {
+    if (HeldTileStill(tile, path) && zone == Zone::Grid) {
         Activate();
         last_focus_key = FocusKey();
     }
@@ -1937,7 +1947,8 @@ void Home::AnticTransform(const QRectF& r, qint64 now, QTransform& transform, qr
 void Home::wheelEvent(QWheelEvent* event) {
     const int delta = event->angleDelta().y() != 0 ? event->angleDelta().y()
                                                    : event->angleDelta().x();
-    if (std::abs(delta) >= 60) {
+    // While a tile is carried the focus is the tile: paging would put it somewhere else.
+    if (std::abs(delta) >= 60 && !carrying) {
         PageBy(delta > 0 ? -1 : 1);
         NoteFocus();
     }
@@ -2498,10 +2509,21 @@ void Home::paintEvent(QPaintEvent*) {
     {
         p.setPen(Qt::NoPen);
         const QRectF area = GridArea();
-        for (int i = 0; i < pages; ++i) {
-            const qreal x = Canvas::Width(this) / 2.0 + (i - (pages - 1) / 2.0) * 18;
-            p.setBrush(i == page ? Theme::Ink() : Theme::InkSoft());
-            p.drawEllipse(QPointF(x, area.bottom() + 24), i == page ? 5 : 3.5, i == page ? 5 : 3.5);
+        // The dots sit between the arrows; when they don't fit, the page number shows instead.
+        const qreal dots_room = ArrowRect(false).left() - ArrowRect(true).right() - 40;
+        if (pages * 18 <= dots_room) {
+            for (int i = 0; i < pages; ++i) {
+                const qreal x = Canvas::Width(this) / 2.0 + (i - (pages - 1) / 2.0) * 18;
+                p.setBrush(i == page ? Theme::Ink() : Theme::InkSoft());
+                p.drawEllipse(QPointF(x, area.bottom() + 24), i == page ? 5 : 3.5,
+                              i == page ? 5 : 3.5);
+            }
+        } else {
+            p.setPen(Theme::Ink());
+            p.setFont(Theme::Font(15, 650));
+            p.drawText(QRectF(0, area.bottom() + 12, Canvas::Width(this), 24), Qt::AlignCenter,
+                       tr("%1 / %2").arg(page + 1).arg(pages));
+            p.setPen(Qt::NoPen);
         }
         const auto arrow = [&](bool left, bool enabled) {
             const QRectF r = ArrowRect(left);
@@ -2927,7 +2949,7 @@ void Banner::paintEvent(QPaintEvent*) {
                p.fontMetrics().elidedText(tile.title, Qt::ElideRight, static_cast<int>(title.width())));
     QString detail = playtime_text;
     if (suspended) {
-        detail = detail.isEmpty() ? tr("Suspended") : tr("Suspended · %1").arg(detail);
+        detail = detail.isEmpty() ? tr("Suspended") : tr("Suspended Â· %1").arg(detail);
     }
     if (!detail.isEmpty()) {
         p.setPen(Theme::InkSoft());

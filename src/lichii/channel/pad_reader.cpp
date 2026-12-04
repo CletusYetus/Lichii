@@ -50,6 +50,9 @@ bool IsPadEngine(const std::string& engine) {
 // The player whose Controls mapping uses this device, or nullptr.
 const Settings::PlayerInput* MappingFor(const Common::ParamPackage& device) {
     for (const auto& player : Settings::values.players.GetValue()) {
+        if (!player.connected) {
+            continue;
+        }
         const Common::ParamPackage a(player.buttons[Settings::NativeButton::A]);
         if (a.Get("engine", "") == device.Get("engine", "") &&
             a.Get("guid", "") == device.Get("guid", "") &&

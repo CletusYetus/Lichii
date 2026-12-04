@@ -41,6 +41,16 @@ constexpr int BottomKeys = 4;
 constexpr qreal KeySize = 96;
 constexpr qreal KeyGap = 12;
 
+// Removes the last character, both halves of it when it is outside the basic plane (emoji).
+void ChopCharacter(QString& text) {
+    const qsizetype size = text.size();
+    if (size >= 2 && text.at(size - 1).isLowSurrogate() && text.at(size - 2).isHighSurrogate()) {
+        text.chop(2);
+    } else {
+        text.chop(1);
+    }
+}
+
 bool IsActivate(int key) {
     return key == Qt::Key_Return || key == Qt::Key_Enter;
 }
@@ -121,7 +131,7 @@ void TextEntry::Press(int r, int c) {
         Insert(QStringLiteral(" "));
         break;
     case Back:
-        text.chop(1);
+        ChopCharacter(text);
         break;
     case Done:
         if (!text.trimmed().isEmpty()) {
@@ -185,7 +195,7 @@ void TextEntry::keyPressEvent(QKeyEvent* event) {
         event->accept();
         return;
     case Qt::Key_Backspace:
-        text.chop(1);
+        ChopCharacter(text);
         break;
     case Qt::Key_Escape:
         Sounds::Click();

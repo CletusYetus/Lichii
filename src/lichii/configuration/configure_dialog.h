@@ -11,9 +11,11 @@
 #include <optional>
 #include <utility>
 #include <vector>
+#include <QComboBox>
 #include <QDialog>
 #include <QList>
 #include <QPixmap>
+#include <QPointer>
 #include <QString>
 #include "common/common_types.h"
 #include "common/settings_enums.h"
@@ -249,6 +251,9 @@ private:
     QCheckBox* pause_menu_chord = nullptr;
     int controls_category = -1;
     QList<ArtworkGame> artwork_games;
+    // The Artwork page's game list and its "add games" note, once the page is built.
+    QPointer<QComboBox> artwork_game_box;
+    QPointer<QWidget> artwork_empty_note;
     QCheckBox* channel_auto_order = nullptr;
     QCheckBox* channel_sounds = nullptr;
     QCheckBox* channel_animations = nullptr;

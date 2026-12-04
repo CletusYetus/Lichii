@@ -857,6 +857,23 @@ void ConfigureDialog::OpenControls() {
 
 void ConfigureDialog::SetArtworkGames(QList<ArtworkGame> games) {
     artwork_games = std::move(games);
+    if (artwork_game_box == nullptr) {
+        return; // The Artwork page fills its list when it is built.
+    }
+    // The page is already built (a library scan finished): list the games again.
+    const QVariant kept = artwork_game_box->currentData();
+    artwork_game_box->clear();
+    for (const auto& entry : artwork_games) {
+        artwork_game_box->addItem(entry.icon.isNull() ? QIcon{} : QIcon(entry.icon), entry.title,
+                                  QVariant::fromValue<qulonglong>(entry.program_id));
+    }
+    artwork_game_box->setEnabled(!artwork_games.isEmpty());
+    if (artwork_empty_note != nullptr) {
+        artwork_empty_note->setVisible(artwork_games.isEmpty());
+    }
+    if (const int at = artwork_game_box->findData(kept); at >= 0) {
+        artwork_game_box->setCurrentIndex(at);
+    }
 }
 
 namespace {
@@ -914,9 +931,11 @@ void ConfigureDialog::BuildArtwork(int category) {
     }
     game->setEnabled(!artwork_games.isEmpty());
     layout->addWidget(game);
-    if (artwork_games.isEmpty()) {
-        layout->addWidget(SettingsPage::Note(tr("Add games to your library to set their pictures.")));
-    }
+    auto* empty_note = SettingsPage::Note(tr("Add games to your library to set their pictures."));
+    empty_note->setVisible(artwork_games.isEmpty());
+    layout->addWidget(empty_note);
+    artwork_game_box = game;
+    artwork_empty_note = empty_note;
     auto* row = new QHBoxLayout;
     row->setSpacing(18);
     const auto column = [&](const QString& title, QLabel*& preview, QSize size,
@@ -998,7 +1017,7 @@ void ConfigureDialog::BuildArtwork(int category) {
     connect(game, &QComboBox::currentIndexChanged, block, [refresh](int) { refresh(); });
     connect(&Spotlight::HeroArt::Instance(), &Spotlight::HeroArt::Ready, block,
             [refresh](u64) { refresh(); });
-    const auto pick_file = [this](const QString& title) {
+    const auto pick_file = [](const QString& title) {
         return QtCommon::Frontend::GetOpenFileName(
             title, QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
             Channel::Art::Filter());
@@ -1013,14 +1032,18 @@ void ConfigureDialog::BuildArtwork(int category) {
         // Any size works; a GIF also moves on the Channel tiles, its first frame shows elsewhere.
         const bool moving = Channel::Art::IsAnimated(path);
         const QImage image = ArtworkImage::SquareIcon(Channel::Art::Load(path, {4096, 4096}));
-        if (image.isNull() || !QtCommon::Game::SaveCustomArtwork(id, image) ||
-            (moving && !Channel::Art::SetAnimated(id, Channel::Art::Slot::Icon, path))) {
+        if (image.isNull() || !QtCommon::Game::SaveCustomArtwork(id, image)) {
             QMessageBox::warning(this, tr("Invalid Image"),
                                  tr("Select a PNG, JPEG, BMP, WebP or GIF image."));
             return;
         }
-        if (!moving) {
+        if (!moving || !Channel::Art::SetAnimated(id, Channel::Art::Slot::Icon, path)) {
+            // No older animation stays beside the new icon.
             Channel::Art::ClearAnimated(id, Channel::Art::Slot::Icon);
+            if (moving) {
+                QMessageBox::warning(this, tr("Animation not saved"),
+                                     tr("The icon was saved, but its animation could not be."));
+            }
         }
         changed_icons->insert(id);
         // The library and the Channel tiles read the icons again when Settings closes.
@@ -1054,14 +1077,17 @@ void ConfigureDialog::BuildArtwork(int category) {
         }
         const bool moving = Channel::Art::IsAnimated(path);
         const QImage image = Channel::Art::Load(path, {3840, 3840});
-        if (image.isNull() || !Spotlight::HeroArt::Instance().SetCustom(id, image) ||
-            (moving && !Channel::Art::SetAnimated(id, Channel::Art::Slot::Banner, path))) {
+        if (image.isNull() || !Spotlight::HeroArt::Instance().SetCustom(id, image)) {
             QMessageBox::warning(this, tr("Invalid Image"),
                                  tr("Select a PNG, JPEG, BMP, WebP or GIF image."));
             return;
         }
-        if (!moving) {
+        if (!moving || !Channel::Art::SetAnimated(id, Channel::Art::Slot::Banner, path)) {
             Channel::Art::ClearAnimated(id, Channel::Art::Slot::Banner);
+            if (moving) {
+                QMessageBox::warning(this, tr("Animation not saved"),
+                                     tr("The banner was saved, but its animation could not be."));
+            }
         }
         refresh();
     });
@@ -1102,7 +1128,7 @@ void ConfigureDialog::BuildArtwork(int category) {
 
 void ConfigureDialog::BuildChannel(int category) {
     // Everything that changes only the Channel home screen and its pages.
-    const auto pick_file = [this](const QString& title) {
+    const auto pick_file = [](const QString& title) {
         return QtCommon::Frontend::GetOpenFileName(
             title, QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
             Channel::Art::Filter());
@@ -1199,6 +1225,11 @@ void ConfigureDialog::BuildChannel(int category) {
                  QStringLiteral("arrows-out"));
 
     auto* sound = settings_page->AddSection(category, tr("Music and sounds"));
+#ifndef _WIN32
+    // The sounds and music play through Windows; the settings are kept for when they can play.
+    sound->addWidget(SettingsPage::Note(
+        tr("Menu sounds and music play on Windows only for now; on this system they stay silent.")));
+#endif
     // Channel plays a tick on hover and a blip on click unless this is off.
     channel_sounds = new QCheckBox(this);
     channel_sounds->hide();

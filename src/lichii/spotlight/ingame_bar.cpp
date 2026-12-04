@@ -216,9 +216,10 @@ void InGameBar::SetConfiguration(const QString& renderer, const QString& mode) {
 void InGameBar::SetShaderProgress(int building, int remaining) {
     shaders->SetProgress(building, remaining);
     if (classic) {
-        const int count = building > 0 ? building : remaining;
-        classic->shaders->setText(tr("Building: %n shader(s)", "", count));
-        classic->shaders->setVisible(count > 0);
+        // Shaders being built now, else the ones still waiting.
+        classic->shaders->setText(building > 0 ? tr("Building: %n shader(s)", "", building)
+                                               : tr("Queued: %n shader(s)", "", remaining));
+        classic->shaders->setVisible(building > 0 || remaining > 0);
     }
 }
 
@@ -233,9 +234,13 @@ void InGameBar::SetStats(double fps, double generated, double frame_ms, bool at_
     metrics->setToolTip(details);
     if (classic) {
         const bool fps_known = std::isfinite(fps) && fps > 0;
-        classic->fps->setText(fps_known ? tr("Game: %1 FPS").arg(fps + (fg ? generated : 0), 0,
-                                                                  'f', 0)
-                                        : QString{});
+        // The game's own frames; generated frames are added only to the display count.
+        classic->fps->setText(
+            !fps_known ? QString{}
+            : fg       ? tr("Game: %1 FPS (%2 shown)")
+                       .arg(fps, 0, 'f', 0)
+                       .arg(fps + generated, 0, 'f', 0)
+                       : tr("Game: %1 FPS").arg(fps, 0, 'f', 0));
         classic->frame->setText(std::isfinite(frame_ms) && frame_ms > 0
                                     ? tr("Frame: %1 ms").arg(frame_ms, 0, 'f', 2)
                                     : QString{});

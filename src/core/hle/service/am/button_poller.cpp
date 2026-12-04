@@ -68,7 +68,14 @@ ButtonPoller::~ButtonPoller() {
 }
 
 void ButtonPoller::OnButtonStateChanged(WindowSystem& window_system) {
-    auto const home_button = !IsHomeButtonTakenByFrontend()
+    auto const home_taken = IsHomeButtonTakenByFrontend();
+    if (home_taken) {
+        // A press that began before the frontend took the button is dropped, not released to
+        // the console.
+        m_home_button_press_start = std::nullopt;
+        m_home_button_long_sent = false;
+    }
+    auto const home_button = !home_taken
         && (m_handheld->GetHomeButtons().home.Value()
             || m_player1->GetHomeButtons().home.Value());
     auto const capture_button = m_handheld->GetCaptureButtons().capture.Value()
