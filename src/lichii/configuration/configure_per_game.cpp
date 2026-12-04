@@ -1453,7 +1453,9 @@ void ConfigurePerGame::BuildArtworkPage(int category) {
     auto* banner_block = new QWidget;
     banner_block->setProperty("spotlightTransparent", true);
     banner_block->setLayout(banner_row);
-    banner_block->setVisible(title_id != 0);
+    // Like the moving icon, used only once the other home screens are on.
+    const bool other_homes = UISettings::values.alternate_home_screens.GetValue();
+    banner_block->setVisible(title_id != 0 && other_homes);
     layout->addWidget(banner_block);
     connect(choose_banner, &QAbstractButton::clicked, this, [this] {
         const QString selected = QtCommon::Frontend::GetOpenFileName(
@@ -1532,7 +1534,7 @@ void ConfigurePerGame::BuildArtworkPage(int category) {
     auto* music_block = new QWidget;
     music_block->setProperty("spotlightTransparent", true);
     music_block->setLayout(music_side);
-    music_block->setVisible(title_id != 0);
+    music_block->setVisible(title_id != 0 && other_homes);
     layout->addWidget(music_block);
     connect(choose_music, &QAbstractButton::clicked, this, [this, update_music_name] {
         const QString selected = QtCommon::Frontend::GetOpenFileName(
@@ -2299,21 +2301,27 @@ void ConfigurePerGame::OnUploadNupIcon() {
         file_path.has_parent_path()
             ? QString::fromStdString(Common::FS::PathToUTF8String(file_path.parent_path()))
             : QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+    // With the other home screens on, any size works and a GIF also moves on the Channel tiles.
+    // Off, the icon is picked as before.
+    const bool other_homes = UISettings::values.alternate_home_screens.GetValue();
     const QString selected = QtCommon::Frontend::GetOpenFileName(
         tr("Select Game Icon"), default_dir,
-        Channel::Art::Filter());
-    if (selected.isEmpty() || !Channel::Art::ConfirmLarge(this, selected)) {
+        other_homes ? Channel::Art::Filter()
+                    : tr("Images (*.png *.jpg *.jpeg *.bmp *.webp);;All Files (*)"));
+    if (selected.isEmpty() || (other_homes && !Channel::Art::ConfirmLarge(this, selected))) {
         return;
     }
-    // Any size works; a GIF also moves on the Channel tiles.
-    QImage img = Channel::Art::Load(selected, {4096, 4096});
+    QImage img = other_homes ? Channel::Art::Load(selected, {4096, 4096}) : ReadIconFile(selected);
     if (img.isNull()) {
         QMessageBox::warning(this, tr("Invalid Image"),
-                             tr("Select a PNG, JPEG, BMP, WebP or GIF image."));
+                             other_homes
+                                 ? tr("Select a PNG, JPEG, BMP, WebP or GIF image.")
+                                 : tr("Select a PNG, JPEG, BMP or WebP image up to 8 MiB, "
+                                      "8192 pixels per side and 16 megapixels."));
         return;
     }
     StageCustomIcon(ArtworkImage::SquareIcon(img));
-    if (Channel::Art::IsAnimated(selected)) {
+    if (other_homes && Channel::Art::IsAnimated(selected)) {
         pending_moving_icon = selected;
     }
 }

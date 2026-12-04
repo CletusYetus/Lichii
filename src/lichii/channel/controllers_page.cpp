@@ -708,7 +708,9 @@ void ControllersPage::PollPads() {
 
     // A controller no connected player uses joins when it presses a button.
     const auto& players = Settings::values.players.GetValue();
-    const bool allowed = editable && isVisible() && window()->isActiveWindow();
+    // A page fading out after Done takes no more joins (it has no focus policy by then).
+    const bool allowed = editable && isVisible() && focusPolicy() != Qt::NoFocus &&
+                         window()->isActiveWindow();
     for (const auto& pad : pads->Snapshot()) {
         const std::string key = pad.guid + '|' + std::to_string(pad.port);
         const u64 before = pad_buttons.contains(key) ? pad_buttons[key] : pad.buttons;
