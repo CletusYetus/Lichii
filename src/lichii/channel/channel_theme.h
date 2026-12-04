@@ -11,7 +11,13 @@
 #include <QPainter>
 #include <QPainterPath>
 
+#include <string>
+
+#include <QFont>
+
+#include "lichii/channel/channel_art.h"
 #include "lichii/spotlight/theme.h"
+#include "qt_common/config/uisettings.h"
 
 // Colours and drawing helpers shared by the Channel pages. All art is drawn here with QPainter.
 namespace Channel::Theme {
@@ -33,16 +39,102 @@ inline QColor PlayerColor(int player) {
 
 inline bool Light() { return Spotlight::IsLight(); }
 
-inline QColor Backdrop() { return Light() ? QColor(0xf7, 0xf9, 0xfc) : QColor(0x14, 0x17, 0x1f); }
-inline QColor BackdropLow() { return Light() ? QColor(0xe1, 0xe7, 0xef) : QColor(0x0c, 0x0e, 0x14); }
-inline QColor Ink() { return Light() ? QColor(0x2a, 0x2f, 0x3a) : QColor(0xf2, 0xf4, 0xf8); }
-inline QColor InkSoft() { return Light() ? QColor(0x5d, 0x64, 0x72) : QColor(0xa8, 0xae, 0xbc); }
-inline QColor Glass() { return Light() ? QColor(255, 255, 255, 248) : QColor(0x24, 0x28, 0x33, 235); }
+// A colour picked in Settings (#rrggbb), or nullptr for the theme's own. Parsed once per change.
+template <int Slot>
+inline const QColor* Picked(const std::string& value) {
+    static std::string last = "\x01";
+    static QColor color;
+    if (value != last) {
+        last = value;
+        color = value.empty() ? QColor{} : QColor(QString::fromStdString(value));
+    }
+    return color.isValid() ? &color : nullptr;
+}
+inline const QColor* MenuColor() {
+    return Picked<0>(UISettings::values.channel_menu_color.GetValue());
+}
+inline const QColor* ButtonColor() {
+    return Picked<1>(UISettings::values.channel_button_color.GetValue());
+}
+inline const QColor* HighlightColor() {
+    return Picked<2>(UISettings::values.channel_highlight_color.GetValue());
+}
+
+// The theme's own colours, before any picked in Settings.
+inline QColor DefaultBackdrop() {
+    return Light() ? QColor(0xf7, 0xf9, 0xfc) : QColor(0x14, 0x17, 0x1f);
+}
+inline QColor DefaultGlass() {
+    return Light() ? QColor(255, 255, 255, 248) : QColor(0x24, 0x28, 0x33, 235);
+}
+inline QColor DefaultFocus() { return PlayerColor(0); }
+
+// Text reads dark on a pale button colour and light on a dark one.
+inline bool DarkInk() {
+    if (const QColor* button = ButtonColor()) {
+        return button->lightnessF() > 0.6;
+    }
+    return Light();
+}
+
+inline QColor Backdrop() {
+    if (const QColor* menu = MenuColor()) {
+        return *menu;
+    }
+    return DefaultBackdrop();
+}
+inline QColor BackdropLow() {
+    if (const QColor* menu = MenuColor()) {
+        return menu->darker(125);
+    }
+    return Light() ? QColor(0xe1, 0xe7, 0xef) : QColor(0x0c, 0x0e, 0x14);
+}
+inline QColor Ink() { return DarkInk() ? QColor(0x2a, 0x2f, 0x3a) : QColor(0xf2, 0xf4, 0xf8); }
+inline QColor InkSoft() { return DarkInk() ? QColor(0x5d, 0x64, 0x72) : QColor(0xa8, 0xae, 0xbc); }
+inline QColor Glass() {
+    if (const QColor* button = ButtonColor()) {
+        QColor fill = *button;
+        fill.setAlpha(Light() ? 248 : 235);
+        return fill;
+    }
+    return DefaultGlass();
+}
 inline QColor GlassEdge() { return Light() ? QColor(0xcc, 0xd4, 0xdf) : QColor(255, 255, 255, 46); }
 inline QColor Placeholder() { return Light() ? QColor(255, 255, 255, 165) : QColor(255, 255, 255, 14); }
 inline QColor Highlight() { return QColor(0x4a, 0xb8, 0xff); }
-// What the d-pad, stick or keyboard has selected: always red, player 1's colour.
-inline QColor Focus() { return PlayerColor(0); }
+// What the d-pad, stick or keyboard has selected: the highlight colour picked in Settings, else
+// red, player 1's colour.
+inline QColor Focus() {
+    if (const QColor* highlight = HighlightColor()) {
+        return *highlight;
+    }
+    return DefaultFocus();
+}
+
+// The Channel pages' text font: the one uploaded in Settings, else Lichii's own.
+inline QFont Font(int pixel_size, int weight = 500) {
+    const QString family = Art::FontFamily();
+    if (family.isEmpty()) {
+        return Spotlight::Font(pixel_size, weight);
+    }
+    QFont font(family);
+    font.setPixelSize(pixel_size);
+    font.setWeight(QFont::Weight(weight));
+    font.setHintingPreference(QFont::PreferNoHinting);
+    return font;
+}
+
+inline QFont DisplayFont(int pixel_size) {
+    const QString family = Art::FontFamily();
+    if (family.isEmpty()) {
+        return Spotlight::DisplayFont(pixel_size);
+    }
+    QFont font(family);
+    font.setPixelSize(pixel_size);
+    font.setWeight(QFont::Bold);
+    font.setHintingPreference(QFont::PreferNoHinting);
+    return font;
+}
 
 // The soft backdrop behind every Channel page: a vertical wash with faint horizontal lines.
 inline void PaintBackdrop(QPainter& painter, const QRectF& area) {

@@ -65,7 +65,7 @@ namespace Channel {
 
 namespace {
 
-constexpr int HeaderHeight = 104; // Room for the user's picture with the name under it.
+constexpr int HeaderHeight = 116; // Room for the user's picture with the name under it.
 constexpr int BarHeight = 112;
 constexpr int Gap = 20;
 constexpr int ArrowSize = 56;
@@ -146,7 +146,7 @@ void PaintTileArt(QPainter& p, const QRectF& rect, const Tile& tile, qreal radiu
     } else {
         ArtworkImage::PaintMissingArt(p, rect, radius);
         p.setPen(Theme::InkSoft());
-        p.setFont(Spotlight::Font(13, 650));
+        p.setFont(Theme::Font(13, 650));
         p.drawText(rect.adjusted(10, 10, -10, -10), Qt::AlignCenter | Qt::TextWordWrap, tile.title);
     }
     p.restore();
@@ -186,8 +186,10 @@ void PaintBannerArt(QPainter& p, const QRectF& rect, const Tile& tile, const QIm
 using Content = std::function<void(QPainter&, const QRectF&)>;
 
 // Draws what content paints into rect with a TV effect at progress t (0..1) applied.
+// see_through: an empty set, so the effect is drawn in faint white and grey over the glass
+// instead of solid black and colour.
 void PaintWithEffect(QPainter& p, const QRectF& rect, qreal radius, const Content& content,
-                     TileEffect::Kind kind, qreal t, qreal dpr) {
+                     TileEffect::Kind kind, qreal t, qreal dpr, bool see_through = false) {
     if (kind == TileEffect::Kind::None || rect.width() < 4 || rect.height() < 4) {
         content(p, rect);
         return;
@@ -231,7 +233,8 @@ void PaintWithEffect(QPainter& p, const QRectF& rect, qreal radius, const Conten
         }
         p.setOpacity(0.18 * strength);
         p.setCompositionMode(QPainter::CompositionMode_Plus);
-        p.fillRect(rect.translated(3 * strength, 0), QColor(255, 0, 60));
+        p.fillRect(rect.translated(3 * strength, 0),
+                   see_through ? QColor(255, 255, 255, 120) : QColor(255, 0, 60));
         p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         p.setOpacity(1.0);
         break;
@@ -247,7 +250,9 @@ void PaintWithEffect(QPainter& p, const QRectF& rect, qreal radius, const Conten
             p.drawRect(QRectF(rect.left() + random->bounded(w), rect.top() + random->bounded(h),
                               2, 2));
         }
-        p.setPen(QPen(QColor(0, 0, 0, static_cast<int>(60 * strength)), 1));
+        p.setPen(QPen(see_through ? QColor(255, 255, 255, static_cast<int>(28 * strength))
+                                  : QColor(0, 0, 0, static_cast<int>(60 * strength)),
+                      1));
         for (qreal y = rect.top(); y < rect.bottom(); y += 3) {
             p.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y));
         }
@@ -258,13 +263,19 @@ void PaintWithEffect(QPainter& p, const QRectF& rect, qreal radius, const Conten
         const qreal shift = std::fmod(t * h, h);
         p.drawImage(rect.translated(0, -shift), buffer);
         p.drawImage(rect.translated(0, h - shift), buffer);
-        p.fillRect(QRectF(rect.left(), rect.top() + h - shift - 3, w, 6), QColor(0, 0, 0, 120));
+        p.fillRect(QRectF(rect.left(), rect.top() + h - shift - 3, w, 6),
+                   see_through ? QColor(255, 255, 255, 70) : QColor(0, 0, 0, 120));
         break;
     }
     case TileEffect::Kind::PowerCycle: {
         // The set switches off - the picture squeezes to a line, then a dot - and comes back on.
         const QPointF c = rect.center();
-        p.fillRect(rect, Theme::Light() ? QColor(0x24, 0x28, 0x30) : QColor(8, 9, 12));
+        if (see_through) {
+            // An empty set dims a little rather than going black.
+            p.fillRect(rect, QColor(128, 128, 128, 40));
+        } else {
+            p.fillRect(rect, Theme::Light() ? QColor(0x24, 0x28, 0x30) : QColor(8, 9, 12));
+        }
         const auto line = [&](qreal width_part, qreal thickness, int alpha) {
             p.fillRect(QRectF(c.x() - w * width_part / 2, c.y() - thickness / 2, w * width_part,
                               thickness),
@@ -312,15 +323,16 @@ void PaintArtWithEffect(QPainter& p, const QRectF& rect, const Tile& tile, qreal
         kind, t, dpr);
 }
 
-// What an empty slot shows while its set flickers: a dim grey screen with faint snow.
+// What an empty slot shows while its set flickers: a faint see-through veil with soft snow, so
+// the glass and the background stay visible.
 void PaintEmptyScreen(QPainter& p, const QRectF& rect) {
-    p.fillRect(rect, Theme::Light() ? QColor(0xb4, 0xbb, 0xc6) : QColor(0x2a, 0x2d, 0x34));
+    p.fillRect(rect, Theme::Light() ? QColor(120, 128, 140, 36) : QColor(255, 255, 255, 18));
     auto* random = QRandomGenerator::global();
     p.setPen(Qt::NoPen);
     const int specks = static_cast<int>(rect.width() * rect.height() / 500);
     for (int i = 0; i < specks; ++i) {
-        const int grey = 120 + random->bounded(136);
-        p.setBrush(QColor(grey, grey, grey, 70));
+        const int grey = 150 + random->bounded(106);
+        p.setBrush(QColor(grey, grey, grey, 60));
         p.drawRect(QRectF(rect.left() + random->bounded(rect.width()),
                           rect.top() + random->bounded(rect.height()), 2, 2));
     }
@@ -699,13 +711,13 @@ QRectF Home::ArrowRect(bool left) const {
 
 QRectF Home::UserRect() const {
     const qreal margin = std::max(32.0, Canvas::Width(this) * 0.04);
-    const qreal size = 58;
+    const qreal size = 66;
     return QRectF(margin + 26, 12, size, size);
 }
 
 QRectF Home::UserNameRect() const {
     const QRectF user = UserRect();
-    return QRectF(user.center().x() - 55, user.bottom() + 4, 110, 18);
+    return QRectF(user.center().x() - 60, user.bottom() + 4, 120, 20);
 }
 
 QRectF Home::OnlineRect() const {
@@ -772,7 +784,7 @@ QColor Home::FocusColor() const {
 }
 
 QRectF Home::LogoRect() const {
-    constexpr qreal size = 36;
+    constexpr qreal size = 44;
     return QRectF(UserNameRect().right() + 14, UserRect().center().y() - size / 2, size, size);
 }
 
@@ -1115,8 +1127,9 @@ bool Home::event(QEvent* event) {
     if (event->type() == QEvent::WindowActivate) {
         // Back from a settings window or another program: its last press stays there.
         Quiet();
-        // The music settings or a game's music may have changed there.
+        // The music settings or a game's music may have changed there, and the colours.
         Music::Refresh();
+        update();
     }
     // Escape belongs to the open banner or panel, not to leaving full screen.
     if (IsEscape(event) && (HasOverlay() || editing)) {
@@ -2102,7 +2115,7 @@ void Home::paintEvent(QPaintEvent*) {
             p.setBrush(QColor(0x3d, 0xd6, 0x8c));
             p.drawEllipse(QPointF(pill.left() + 22, pill.center().y()), 5, 5);
             p.setPen(Theme::InkSoft());
-            p.setFont(Spotlight::Font(14, 650));
+            p.setFont(Theme::Font(14, 650));
             p.drawText(pill.adjusted(36, 0, -10, 0), Qt::AlignLeft | Qt::AlignVCenter,
                        tr("%n online", "", online));
         }
@@ -2115,7 +2128,7 @@ void Home::paintEvent(QPaintEvent*) {
             if (const auto uuid = manager.GetUser(index)) {
                 const QRectF name = UserNameRect();
                 p.setPen(user_focus ? Theme::Ink() : Theme::InkSoft());
-                p.setFont(Spotlight::Font(13, 650));
+                p.setFont(Theme::Font(14, 650));
                 p.drawText(name, Qt::AlignCenter,
                            p.fontMetrics().elidedText(Users::Name(manager, *uuid), Qt::ElideRight,
                                                       static_cast<int>(name.width())));
@@ -2133,8 +2146,8 @@ void Home::paintEvent(QPaintEvent*) {
                                      devicePixelRatioF() * Canvas::Scale(this)));
         }
         p.setPen(Theme::Ink());
-        p.setFont(Spotlight::DisplayFont(24));
-        p.drawText(QRectF(logo.right() + 12, logo.center().y() - 24, 240, 48),
+        p.setFont(Theme::DisplayFont(29));
+        p.drawText(QRectF(logo.right() + 12, logo.center().y() - 26, 260, 52),
                    Qt::AlignLeft | Qt::AlignVCenter, tr("Lichii"));
 
         const QRectF discord = DiscordRect();
@@ -2144,7 +2157,7 @@ void Home::paintEvent(QPaintEvent*) {
         const QRectF glyph(discord.left() + 18, discord.center().y() - 10, 24, 21);
         PaintBubble(p, glyph, focus ? Theme::Ink() : Theme::InkSoft());
         p.setPen(focus ? Theme::Ink() : Theme::InkSoft());
-        p.setFont(Spotlight::Font(15, 650));
+        p.setFont(Theme::Font(15, 650));
         if (discord.width() > 100) {
             p.drawText(discord.adjusted(50, 0, -12, 0), Qt::AlignLeft | Qt::AlignVCenter,
                        tr("Discord"));
@@ -2154,7 +2167,7 @@ void Home::paintEvent(QPaintEvent*) {
     // Tiles of the current page; empty slots are faint placeholders.
     p.save();
     p.translate(offset, 0);
-    const QFont name_font = Spotlight::Font(15, 650);
+    const QFont name_font = Theme::Font(15, 650);
     // One tile with its TV effect, moved by `transform` (shaking, carried, walking, hanging).
     const auto paint_tile = [&](int index, QRectF r, bool focus, const QTransform& transform,
                                 qreal legs, qreal stride) {
@@ -2178,7 +2191,7 @@ void Home::paintEvent(QPaintEvent*) {
                               focus ? focus_color : Theme::GlassEdge(), focus ? 4.0 : 1.2);
             if (kind != TileEffect::Kind::None) {
                 PaintWithEffect(p, r.adjusted(7, 7, -7, -7), 13, PaintEmptyScreen, kind,
-                                progress, devicePixelRatioF() * Canvas::Scale(this));
+                                progress, devicePixelRatioF() * Canvas::Scale(this), true);
             }
             p.restore();
             return;
@@ -2201,7 +2214,7 @@ void Home::paintEvent(QPaintEvent*) {
                            (devicePixelRatioF() * Canvas::Scale(this)));
         if (suspended) {
             const QString badge = tr("Suspended");
-            p.setFont(Spotlight::Font(12, 700));
+            p.setFont(Theme::Font(12, 700));
             const qreal bw = p.fontMetrics().horizontalAdvance(badge) + 20;
             const QRectF b(r.left() + 14, r.top() + 14, bw, 24);
             p.setPen(Qt::NoPen);
@@ -2228,7 +2241,7 @@ void Home::paintEvent(QPaintEvent*) {
                 const qreal progress =
                     std::clamp(static_cast<qreal>(now - it->start) / it->duration, 0.0, 1.0);
                 PaintWithEffect(p, r.adjusted(7, 7, -7, -7), 13, PaintEmptyScreen, it->kind,
-                                progress, (devicePixelRatioF() * Canvas::Scale(this)));
+                                progress, (devicePixelRatioF() * Canvas::Scale(this)), true);
             }
             continue;
         }
@@ -2306,7 +2319,7 @@ void Home::paintEvent(QPaintEvent*) {
 
     if (tiles.isEmpty() && page == 0) {
         p.setPen(Theme::InkSoft());
-        p.setFont(Spotlight::Font(18, 600));
+        p.setFont(Theme::Font(18, 600));
         p.drawText(GridArea(), Qt::AlignCenter,
                    games->IsPopulating() ? tr("Looking for games…")
                                          : tr("No games yet. Choose \"Add games\" below."));
@@ -2368,11 +2381,11 @@ void Home::paintEvent(QPaintEvent*) {
     const QDateTime clock = QDateTime::currentDateTime();
     if (!Compact()) {
     p.setPen(Theme::Ink());
-    p.setFont(Spotlight::Font(30, 700));
+    p.setFont(Theme::Font(30, 700));
     p.drawText(QRectF(bar.center().x() - 160, bar.top() + 22, 320, 40), Qt::AlignCenter,
                QLocale().toString(clock.time(), QLocale::ShortFormat));
     p.setPen(Theme::InkSoft());
-    p.setFont(Spotlight::Font(14, 600));
+    p.setFont(Theme::Font(14, 600));
     p.drawText(QRectF(bar.center().x() - 160, bar.top() + 62, 320, 24), Qt::AlignCenter,
                QLocale().toString(clock.date(), QStringLiteral("ddd d MMM")));
     }
@@ -2383,7 +2396,7 @@ void Home::paintEvent(QPaintEvent*) {
         Theme::PaintGlass(p, r, r.height() / 2, Theme::Glass(),
                           focus ? focus_color : Theme::GlassEdge(), focus ? 4.0 : 1.5);
         p.setPen(focus ? Theme::Ink() : Theme::InkSoft());
-        p.setFont(Spotlight::Font(r.width() < 130 ? 12 : 15, 650));
+        p.setFont(Theme::Font(r.width() < 130 ? 12 : 15, 650));
         p.drawText(r, Qt::AlignCenter,
                    p.fontMetrics().elidedText(BarLabel(i), Qt::ElideRight,
                                               static_cast<int>(r.width() - 12)));
@@ -2392,7 +2405,7 @@ void Home::paintEvent(QPaintEvent*) {
     if (editing) {
         const QRectF hint(0, GridArea().bottom() + 40, Canvas::Width(this), 26);
         p.setPen(Theme::Ink());
-        p.setFont(Spotlight::Font(15, 650));
+        p.setFont(Theme::Font(15, 650));
         p.drawText(hint, Qt::AlignCenter,
                    carrying ? tr("Move the tile with the d-pad or drag it. A puts it down.")
                             : tr("Rearranging: A picks a tile up. B or Esc when done. The first "
@@ -2717,7 +2730,7 @@ void Banner::paintEvent(QPaintEvent*) {
     // Title and playtime under the set.
     const qreal margin = std::max(48.0, Canvas::Width(this) * 0.08);
     p.setPen(Theme::Ink());
-    p.setFont(Spotlight::Font(32, 750));
+    p.setFont(Theme::Font(32, 750));
     const QRectF title(margin, target.bottom() + bezel + 14, Canvas::Width(this) - 2 * margin, 46);
     p.drawText(title, Qt::AlignHCenter | Qt::AlignVCenter,
                p.fontMetrics().elidedText(tile.title, Qt::ElideRight, static_cast<int>(title.width())));
@@ -2727,7 +2740,7 @@ void Banner::paintEvent(QPaintEvent*) {
     }
     if (!detail.isEmpty()) {
         p.setPen(Theme::InkSoft());
-        p.setFont(Spotlight::Font(16, 600));
+        p.setFont(Theme::Font(16, 600));
         p.drawText(QRectF(margin, title.bottom(), Canvas::Width(this) - 2 * margin, 26), Qt::AlignCenter,
                    detail);
     }
@@ -2774,7 +2787,7 @@ void Banner::paintEvent(QPaintEvent*) {
         }
         p.setPen(buttons[i] == Button::Play ? Theme::Highlight().darker(Theme::Light() ? 130 : 100)
                                             : Theme::Ink());
-        p.setFont(Spotlight::Font(big ? (r.width() < 180 ? 17 : 22) : (r.width() < 130 ? 12 : 16), 750));
+        p.setFont(Theme::Font(big ? (r.width() < 180 ? 17 : 22) : (r.width() < 130 ? 12 : 16), 750));
         p.drawText(r, Qt::AlignCenter,
                    p.fontMetrics().elidedText(label, Qt::ElideRight, static_cast<int>(r.width() - 10)));
     }
@@ -2931,11 +2944,11 @@ void MultiplayerPanel::paintEvent(QPaintEvent*) {
         focus_player >= 0 ? Theme::PlayerColor(focus_player) : Theme::Focus();
 
     p.setPen(Theme::Ink());
-    p.setFont(Spotlight::Font(26, 750));
+    p.setFont(Theme::Font(26, 750));
     p.drawText(QRectF(panel.left(), panel.top() + 24, panel.width(), 40), Qt::AlignCenter,
                tr("Multiplayer"));
     p.setPen(Theme::InkSoft());
-    p.setFont(Spotlight::Font(14, 600));
+    p.setFont(Theme::Font(14, 600));
     p.drawText(QRectF(panel.left(), panel.top() + 62, panel.width(), 24), Qt::AlignCenter,
                tr("Play together online in rooms"));
 
@@ -2951,7 +2964,7 @@ void MultiplayerPanel::paintEvent(QPaintEvent*) {
             text.chop(3);
         }
         p.setPen(enabled ? Theme::Ink() : Theme::InkSoft());
-        p.setFont(Spotlight::Font(17, 650));
+        p.setFont(Theme::Font(17, 650));
         p.drawText(r, Qt::AlignCenter, text);
     }
 }

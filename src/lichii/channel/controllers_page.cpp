@@ -880,10 +880,10 @@ void ControllersPage::paintEvent(QPaintEvent*) {
     Art::PaintBackdrop(p, Canvas::Rect(this));
 
     p.setPen(Theme::Ink());
-    p.setFont(Spotlight::Font(28, 750));
+    p.setFont(Theme::Font(28, 750));
     p.drawText(QRectF(0, 28, Canvas::Width(this), 40), Qt::AlignCenter, tr("Controllers"));
     p.setPen(Theme::InkSoft());
-    p.setFont(Spotlight::Font(14, 550));
+    p.setFont(Theme::Font(14, 550));
     const QString hint = !editable ? tr("Close the game to rearrange players.")
                          : picked >= 0
                              ? tr("Now pick the player to swap with Player %1.").arg(picked + 1)
@@ -938,7 +938,7 @@ void ControllersPage::paintEvent(QPaintEvent*) {
         }
 
         p.setPen(active ? color : Theme::InkSoft());
-        p.setFont(Spotlight::Font(18, 800));
+        p.setFont(Theme::Font(18, 800));
         const QRectF title(r.left() + 20, r.top() + 12, r.width() - 40, 34);
         p.drawText(title, Qt::AlignLeft | Qt::AlignVCenter, tr("Player %1").arg(i + 1));
         if (is_picked) {
@@ -950,18 +950,18 @@ void ControllersPage::paintEvent(QPaintEvent*) {
         if (!active) {
             // No outline for a free slot, only a quiet note.
             p.setPen(Theme::InkSoft());
-            p.setFont(Spotlight::Font(14, 600));
+            p.setFont(Theme::Font(14, 600));
             p.drawText(pad, Qt::AlignCenter, tr("No controller"));
             continue;
         }
         PaintDevice(p, pad, player.controller_type, IsKeyboard(player), Theme::Ink());
         p.setPen(Theme::Ink());
-        p.setFont(Spotlight::Font(15, 700));
+        p.setFont(Theme::Font(15, 700));
         const QRectF line1(r.left() + 14, pad.bottom() + 8, r.width() - 28, 22);
         p.drawText(line1, Qt::AlignCenter,
                    IsKeyboard(player) ? tr("Keyboard") : TypeName(player.controller_type));
         p.setPen(Theme::InkSoft());
-        p.setFont(Spotlight::Font(13, 550));
+        p.setFont(Theme::Font(13, 550));
         const QString detail = tr("%1 · pointer by %2")
                                    .arg(DeviceName(player),
                                         HasMotion(player) ? tr("gyro") : tr("stick"));
@@ -1005,7 +1005,7 @@ void ControllersPage::paintEvent(QPaintEvent*) {
             break;
         }
         p.setPen(enabled ? Theme::Ink() : Theme::InkSoft());
-        p.setFont(Spotlight::Font(16, 700));
+        p.setFont(Theme::Font(16, 700));
         p.drawText(r, Qt::AlignCenter, label);
     }
 }

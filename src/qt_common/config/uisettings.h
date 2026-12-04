@@ -145,6 +145,15 @@ struct Values {
     Setting<int> channel_music_volume{linkage, 50, "channel_music_volume", Category::Ui};
     // Channel: a game's own music file plays while its tile is selected.
     Setting<bool> channel_game_music{linkage, true, "channel_game_music", Category::Ui};
+    // Channel: how strongly the custom background picture shows, 0 to 100 (100 as before).
+    Setting<int> channel_background_opacity{linkage, 100, "channel_background_opacity",
+                                            Category::Ui};
+    // Channel: colours picked for the menu backdrop, the buttons and tiles, and the highlight
+    // (#rrggbb); empty for the theme's own.
+    Setting<std::string> channel_menu_color{linkage, {}, "channel_menu_color", Category::Ui};
+    Setting<std::string> channel_button_color{linkage, {}, "channel_button_color", Category::Ui};
+    Setting<std::string> channel_highlight_color{linkage, {}, "channel_highlight_color",
+                                                 Category::Ui};
     Setting<bool> show_low_ram_warning{linkage, true, "show_low_ram_warning", Category::Ui};
     Setting<bool> pause_when_in_background{linkage,
                                            false,

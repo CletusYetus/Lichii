@@ -48,6 +48,13 @@ void ClearMusic(u64 program_id);
 // The file dialog filter for music files.
 QString MusicFilter();
 
+// The font uploaded for the Channel pages (TTF or OTF), or an empty string.
+QString FontPath();
+// The family of that font once loaded, or an empty string for Lichii's own.
+QString FontFamily();
+bool SetFont(const QString& source);
+void ClearFont();
+
 // The tile order the player arranged by hand (game paths), or empty for none.
 QStringList CustomOrder();
 void SetCustomOrder(const QStringList& paths);

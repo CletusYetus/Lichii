@@ -237,10 +237,10 @@ void TextEntry::paintEvent(QPaintEvent*) {
     const qreal w = Canvas::Width(this);
 
     p.setPen(Theme::Ink());
-    p.setFont(Spotlight::Font(28, 750));
+    p.setFont(Theme::Font(28, 750));
     p.drawText(QRectF(0, 40, w, 40), Qt::AlignCenter, title);
     p.setPen(Theme::InkSoft());
-    p.setFont(Spotlight::Font(14, 550));
+    p.setFont(Theme::Font(14, 550));
     p.drawText(QRectF(0, 82, w, 24), Qt::AlignCenter,
                tr("Choose letters with the controller or type. B cancels."));
 
@@ -249,7 +249,7 @@ void TextEntry::paintEvent(QPaintEvent*) {
     const QRectF field((w - field_w) / 2, KeyRect(0, 0).top() - 130, field_w, 84);
     Theme::PaintGlass(p, field, 18, Theme::Glass(), Theme::GlassEdge(), 1.5);
     p.setPen(Theme::Ink());
-    p.setFont(Spotlight::Font(34, 650));
+    p.setFont(Theme::Font(34, 650));
     const QString shown = p.fontMetrics().elidedText(text, Qt::ElideLeft,
                                                      static_cast<int>(field.width() - 60));
     const QRectF text_rect = field.adjusted(28, 0, -28, 0);
@@ -290,7 +290,7 @@ void TextEntry::paintEvent(QPaintEvent*) {
                 break;
             }
             p.setPen(lit ? QColor(Qt::white) : Theme::Ink());
-            p.setFont(Spotlight::Font(code < 0 ? 22 : 32, 700));
+            p.setFont(Theme::Font(code < 0 ? 22 : 32, 700));
             p.drawText(key, Qt::AlignCenter, label);
         }
     }
@@ -535,10 +535,10 @@ void PicturePicker::paintEvent(QPaintEvent*) {
     const qreal w = Canvas::Width(this);
 
     p.setPen(Theme::Ink());
-    p.setFont(Spotlight::Font(28, 750));
+    p.setFont(Theme::Font(28, 750));
     p.drawText(QRectF(0, 40, w, 40), Qt::AlignCenter, tr("Choose a picture"));
     p.setPen(Theme::InkSoft());
-    p.setFont(Spotlight::Font(14, 550));
+    p.setFont(Theme::Font(14, 550));
     p.drawText(QRectF(0, 82, w, 24), Qt::AlignCenter,
                loading ? tr("Looking in Pictures, Desktop and Downloads...")
                        : tr("Pictures from Pictures, Desktop and Downloads. B goes back."));
@@ -555,7 +555,7 @@ void PicturePicker::paintEvent(QPaintEvent*) {
         if (i == 0) {
             Theme::PaintGlass(p, card, 20, Theme::Glass(), Theme::GlassEdge(), 1.5);
             p.setPen(Theme::Ink());
-            p.setFont(Spotlight::Font(20, 700));
+            p.setFont(Theme::Font(20, 700));
             p.drawText(card.adjusted(16, 0, -16, 0), Qt::AlignCenter | Qt::TextWordWrap,
                        tr("Browse files..."));
         } else {
@@ -586,7 +586,7 @@ void PicturePicker::paintEvent(QPaintEvent*) {
 
     if (!loading && thumbs.empty()) {
         p.setPen(Theme::InkSoft());
-        p.setFont(Spotlight::Font(16, 550));
+        p.setFont(Theme::Font(16, 550));
         p.drawText(QRectF(0, CardRect(0).bottom() + 30, w, 30), Qt::AlignCenter,
                    tr("No pictures found there. Use Browse files to pick one."));
     }

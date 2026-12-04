@@ -255,12 +255,12 @@ void PauseOverlay::paintEvent(QPaintEvent*) {
     p.setOpacity(t);
 
     p.setPen(QColor(0xf2, 0xf4, 0xf8));
-    p.setFont(Spotlight::Font(30, 750));
+    p.setFont(Theme::Font(30, 750));
     const qreal heading = TileRect(0).top() - 110;
     p.drawText(QRectF(0, heading, Canvas::Width(this), 44), Qt::AlignCenter,
                confirming ? tr("Close %1?").arg(title) : tr("Game paused"));
     p.setPen(QColor(0xa8, 0xae, 0xbc));
-    p.setFont(Spotlight::Font(16, 600));
+    p.setFont(Theme::Font(16, 600));
     p.drawText(QRectF(0, heading + 46, Canvas::Width(this), 26), Qt::AlignCenter,
                confirming ? tr("Unsaved progress will be lost.") : title);
 
@@ -285,20 +285,20 @@ void PauseOverlay::paintEvent(QPaintEvent*) {
         Theme::PaintGlass(p, r, 22, fill, focus ? focus_color : QColor(255, 255, 255, 50),
                           focus ? 4.0 : 1.5);
         p.setPen(Qt::white);
-        p.setFont(Spotlight::Font(20, 750));
+        p.setFont(Theme::Font(20, 750));
         const QString detail = Detail(tiles[i]);
         const QRectF label_rect = detail.isEmpty() ? r : r.adjusted(0, 0, 0, -r.height() * 0.22);
         p.drawText(label_rect, Qt::AlignCenter, Label(tiles[i]));
         if (!detail.isEmpty()) {
             p.setPen(QColor(255, 255, 255, 170));
-            p.setFont(Spotlight::Font(13, 550));
+            p.setFont(Theme::Font(13, 550));
             p.drawText(r.adjusted(8, r.height() * 0.5, -8, -8), Qt::AlignHCenter | Qt::AlignTop,
                        detail);
         }
     }
     p.setOpacity(1.0);
     p.setPen(QColor(0xa8, 0xae, 0xbc));
-    p.setFont(Spotlight::Font(13, 550));
+    p.setFont(Theme::Font(13, 550));
     p.drawText(QRectF(0, Canvas::Height(this) - 40, Canvas::Width(this), 24), Qt::AlignCenter,
                tr("Logo button or B to resume"));
 }

@@ -7,6 +7,7 @@
 #include <fmt/format.h>
 #include <QDir>
 #include <QFile>
+#include <QFontDatabase>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QMessageBox>
@@ -16,6 +17,7 @@
 
 #include "common/fs/path_util.h"
 #include "lichii/channel/channel_art.h"
+#include "qt_common/config/uisettings.h"
 #include "lichii/channel/channel_theme.h"
 
 namespace Channel::Art {
@@ -25,6 +27,21 @@ namespace {
 constexpr std::array AnimatedSuffixes{"gif", "webp"};
 constexpr std::array BackgroundSuffixes{"gif", "webp", "png", "jpg", "jpeg", "bmp"};
 constexpr std::array MusicSuffixes{"mp3", "wav", "wma", "m4a", "aac"};
+constexpr std::array FontSuffixes{"ttf", "otf"};
+
+// The uploaded font, loaded the first time it is asked for.
+int font_id = -1;
+QString font_family;
+bool font_looked = false;
+
+void UnloadFont() {
+    if (font_id >= 0) {
+        QFontDatabase::removeApplicationFont(font_id);
+    }
+    font_id = -1;
+    font_family.clear();
+    font_looked = false;
+}
 
 QString Folder() {
     return QString::fromStdString(Common::FS::PathToUTF8String(
@@ -165,6 +182,42 @@ void ClearAnimated(u64 program_id, Slot slot) {
         RemoveAll(Stem(program_id, slot), AnimatedSuffixes);
     }
     Player::Instance().Reload();
+}
+
+QString FontPath() {
+    return Existing(Folder() + QStringLiteral("/font"), FontSuffixes);
+}
+
+QString FontFamily() {
+    if (!font_looked) {
+        font_looked = true;
+        if (const QString path = FontPath(); !path.isEmpty()) {
+            font_id = QFontDatabase::addApplicationFont(path);
+            if (font_id >= 0) {
+                const QStringList families = QFontDatabase::applicationFontFamilies(font_id);
+                if (!families.isEmpty()) {
+                    font_family = families.front();
+                }
+            }
+        }
+    }
+    return font_family;
+}
+
+bool SetFont(const QString& source) {
+    UnloadFont();
+    const bool copied = CopyTo(Folder() + QStringLiteral("/font"), FontSuffixes, source);
+    if (!copied || FontFamily().isEmpty()) {
+        UnloadFont();
+        RemoveAll(Folder() + QStringLiteral("/font"), FontSuffixes);
+        return false;
+    }
+    return true;
+}
+
+void ClearFont() {
+    UnloadFont();
+    RemoveAll(Folder() + QStringLiteral("/font"), FontSuffixes);
 }
 
 QStringList CustomOrder() {
@@ -333,11 +386,19 @@ void PaintBackdrop(QPainter& painter, const QRectF& area) {
     painter.save();
     painter.setClipRect(area, Qt::IntersectClip);
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    // The picture over the plain backdrop, as strongly as Settings says (100% as before).
+    const qreal opacity =
+        std::clamp(UISettings::values.channel_background_opacity.GetValue(), 0, 100) / 100.0;
+    if (opacity < 1.0) {
+        Theme::PaintBackdrop(painter, area);
+    }
+    painter.setOpacity(opacity);
     const QSizeF scaled = QSizeF(image.size()).scaled(area.size(), Qt::KeepAspectRatioByExpanding);
     painter.drawImage(QRectF(area.center().x() - scaled.width() / 2,
                              area.center().y() - scaled.height() / 2, scaled.width(),
                              scaled.height()),
                       image);
+    painter.setOpacity(1.0);
     // A wash over the picture so the tiles and text stay easy to read.
     QLinearGradient wash(area.topLeft(), area.bottomLeft());
     QColor top = Theme::Backdrop();

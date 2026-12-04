@@ -303,11 +303,11 @@ void StyleChooser::paintEvent(QPaintEvent*) {
     Theme::PaintBackdrop(p, Canvas::Rect(this));
 
     p.setPen(Theme::Ink());
-    p.setFont(Spotlight::Font(30, 700));
+    p.setFont(Theme::Font(30, 700));
     const int title_y = std::max(CardRect(0).top() - 120, 24);
     p.drawText(QRect(0, title_y, Canvas::IWidth(this), 44), Qt::AlignCenter, tr("Choose your home screen"));
     p.setPen(Theme::InkSoft());
-    p.setFont(Spotlight::Font(15, 500));
+    p.setFont(Theme::Font(15, 500));
     p.drawText(QRect(0, title_y + 46, Canvas::IWidth(this), 26), Qt::AlignCenter,
                tr("You can change it any time in Settings → Interface."));
 
@@ -323,17 +323,17 @@ void StyleChooser::paintEvent(QPaintEvent*) {
         const QRectF preview = card.adjusted(14, 14, -14, -(card.height() - 14 - (card.width() - 28) * 9 / 16));
         PaintPreview(p, preview, style);
         p.setPen(Theme::Ink());
-        p.setFont(Spotlight::Font(20, 700));
+        p.setFont(Theme::Font(20, 700));
         p.drawText(QRectF(card.left() + 18, preview.bottom() + 10, card.width() - 36, 30),
                    Qt::AlignLeft | Qt::AlignVCenter, StyleName(style));
         p.setPen(Theme::InkSoft());
-        p.setFont(Spotlight::Font(13, 500));
+        p.setFont(Theme::Font(13, 500));
         p.drawText(QRectF(card.left() + 18, preview.bottom() + 40, card.width() - 36, 40),
                    Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, StyleDetail(style));
     }
 
     p.setPen(Theme::InkSoft());
-    p.setFont(Spotlight::Font(13, 500));
+    p.setFont(Theme::Font(13, 500));
     p.drawText(QRect(0, Canvas::IHeight(this) - 48, Canvas::IWidth(this), 24), Qt::AlignCenter,
                tr("Arrows or d-pad to move · Enter or A to choose"));
 }

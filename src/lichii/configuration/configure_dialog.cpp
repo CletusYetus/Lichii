@@ -13,6 +13,7 @@
 #include <utility>
 #include <QAbstractSlider>
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QCoreApplication>
@@ -75,6 +76,7 @@
 #include "lichii/configuration/configure_web.h"
 #include "lichii/configuration/shared_widget.h"
 #include "lichii/channel/channel_art.h"
+#include "lichii/channel/channel_theme.h"
 #include "lichii/game/artwork_image.h"
 #include "lichii/hotkeys.h"
 #include "lichii/spotlight/hero_art.h"
@@ -1071,6 +1073,129 @@ void ConfigureDialog::BuildArtwork(int category) {
     background_hint->setWordWrap(true);
     background_layout->addWidget(background_hint);
     channel->addWidget(background_block);
+
+    // How strongly the picture shows through.
+    channel_background_opacity = new QSlider(Qt::Horizontal, this);
+    channel_background_opacity->hide();
+    channel_background_opacity->setRange(0, 100);
+    channel_background_opacity->setSingleStep(5);
+    channel_background_opacity->setPageStep(10);
+    channel_background_opacity->setValue(
+        std::clamp(UISettings::values.channel_background_opacity.GetValue(), 0, 100));
+    auto* opacity_value = SettingsPage::Text({}, 13, 600);
+    opacity_value->setMinimumWidth(52);
+    opacity_value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    const auto show_opacity = [opacity_value](int value) {
+        opacity_value->setText(QStringLiteral("%1%").arg(value));
+    };
+    show_opacity(channel_background_opacity->value());
+    connect(channel_background_opacity, &QSlider::valueChanged, this, show_opacity);
+    auto* opacity_control = new QWidget;
+    opacity_control->setProperty("spotlightTransparent", true);
+    auto* opacity_layout = new QHBoxLayout(opacity_control);
+    opacity_layout->setContentsMargins(0, 0, 0, 0);
+    opacity_layout->setSpacing(6);
+    opacity_layout->addWidget(SettingsPage::BindSlider(channel_background_opacity));
+    opacity_layout->addWidget(opacity_value);
+    SettingsPage::AddRow(channel, tr("Background opacity"),
+                         tr("How strongly the background picture shows behind the menu"),
+                         QStringLiteral("image"), Color::Accent(), opacity_control);
+
+    // Colours of the Channel menu: the backdrop, the buttons and tiles, and the highlight.
+    auto* look = settings_page->AddSection(category, tr("Channel colours and font"));
+    channel_menu_color = QString::fromStdString(UISettings::values.channel_menu_color.GetValue());
+    channel_button_color =
+        QString::fromStdString(UISettings::values.channel_button_color.GetValue());
+    channel_highlight_color =
+        QString::fromStdString(UISettings::values.channel_highlight_color.GetValue());
+    channel_colors_shown = true;
+    const auto add_color_row = [this, look](const QString& title, const QString& hint,
+                                            QString* value, QColor fallback) {
+        auto* control = new QWidget;
+        control->setProperty("spotlightTransparent", true);
+        auto* row = new QHBoxLayout(control);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(8);
+        auto* swatch = new QLabel;
+        swatch->setFixedSize(30, 30);
+        auto* choose = SettingsPage::Manage(tr("Choose..."));
+        auto* reset = SettingsPage::Manage(tr("Default"));
+        row->addWidget(swatch);
+        row->addWidget(choose);
+        row->addWidget(reset);
+        fallback.setAlpha(255);
+        const auto show = [swatch, reset, value, fallback] {
+            const QColor color = value->isEmpty() ? fallback : QColor(*value);
+            swatch->setStyleSheet(
+                QStringLiteral("background: %1; border-radius: 15px; "
+                               "border: 1px solid rgba(128, 128, 128, 140);")
+                    .arg(color.name()));
+            swatch->setToolTip(value->isEmpty() ? tr("Default") : color.name());
+            reset->setEnabled(!value->isEmpty());
+        };
+        show();
+        connect(choose, &QAbstractButton::clicked, control, [this, value, fallback, show] {
+            const QColor start = value->isEmpty() ? fallback : QColor(*value);
+            const QColor picked = QColorDialog::getColor(start, this, tr("Choose a colour"));
+            if (picked.isValid()) {
+                *value = picked.name();
+                show();
+            }
+        });
+        connect(reset, &QAbstractButton::clicked, control, [value, show] {
+            value->clear();
+            show();
+        });
+        SettingsPage::AddRow(look, title, hint, QStringLiteral("palette"), Color::Accent(),
+                             control);
+    };
+    add_color_row(tr("Menu colour"), tr("Channel: the backdrop behind the tiles and pages"),
+                  &channel_menu_color, Channel::Theme::DefaultBackdrop());
+    add_color_row(tr("Button colour"),
+                  tr("Channel: tiles, buttons and panels. Text turns dark on a pale colour"),
+                  &channel_button_color, Channel::Theme::DefaultGlass());
+    add_color_row(tr("Highlight colour"), tr("Channel: the ring around what is selected"),
+                  &channel_highlight_color, Channel::Theme::DefaultFocus());
+
+    // A font of the player's own for the Channel pages.
+    auto* font_control = new QWidget;
+    font_control->setProperty("spotlightTransparent", true);
+    auto* font_row = new QHBoxLayout(font_control);
+    font_row->setContentsMargins(0, 0, 0, 0);
+    font_row->setSpacing(8);
+    auto* font_name = SettingsPage::Text({}, 13, 600);
+    auto* choose_font = SettingsPage::Manage(tr("Upload..."));
+    auto* reset_font = SettingsPage::Manage(tr("Default"));
+    font_row->addWidget(font_name);
+    font_row->addWidget(choose_font);
+    font_row->addWidget(reset_font);
+    const auto show_font = [font_name, reset_font] {
+        const QString family = Channel::Art::FontFamily();
+        font_name->setText(family.isEmpty() ? tr("Lichii's own") : family);
+        reset_font->setEnabled(!family.isEmpty());
+    };
+    show_font();
+    connect(choose_font, &QAbstractButton::clicked, font_control, [this, show_font] {
+        const QString path = QFileDialog::getOpenFileName(
+            this, tr("Choose a font"),
+            QStandardPaths::writableLocation(QStandardPaths::FontsLocation),
+            tr("Fonts (*.ttf *.otf)"));
+        if (path.isEmpty()) {
+            return;
+        }
+        if (!Channel::Art::SetFont(path)) {
+            QMessageBox::warning(this, tr("Font not changed"),
+                                 tr("That file couldn't be read as a TTF or OTF font."));
+        }
+        show_font();
+    });
+    connect(reset_font, &QAbstractButton::clicked, font_control, [show_font] {
+        Channel::Art::ClearFont();
+        show_font();
+    });
+    SettingsPage::AddRow(look, tr("Menu font"),
+                         tr("Channel: the lettering of every page (TTF or OTF file)"),
+                         QStringLiteral("text-aa"), Color::Accent(), font_control);
     const auto refresh_background = [background_preview, remove_background] {
         const QImage image = Channel::Art::Player::Instance().Background();
         background_preview->setPixmap(ArtworkPreview(image, background_preview->size(),
@@ -1152,6 +1277,14 @@ void ConfigureDialog::ApplyConfiguration() {
     }
     if (channel_game_music != nullptr) {
         UISettings::values.channel_game_music = channel_game_music->isChecked();
+    }
+    if (channel_background_opacity != nullptr) {
+        UISettings::values.channel_background_opacity = channel_background_opacity->value();
+    }
+    if (channel_colors_shown) {
+        UISettings::values.channel_menu_color = channel_menu_color.toStdString();
+        UISettings::values.channel_button_color = channel_button_color.toStdString();
+        UISettings::values.channel_highlight_color = channel_highlight_color.toStdString();
     }
     if (channel_music_volume != nullptr) {
         UISettings::values.channel_music_volume = channel_music_volume->value();

@@ -529,7 +529,7 @@ void PointerLayer::paintEvent(QPaintEvent*) {
         p.restore();
 
         // The player number on a small tag beside the arrow.
-        p.setFont(Spotlight::Font(static_cast<int>(11 * scale), 800));
+        p.setFont(Theme::Font(static_cast<int>(11 * scale), 800));
         const QString label = QStringLiteral("P%1").arg(i + 1);
         const qreal tw = p.fontMetrics().horizontalAdvance(label) + 10 * scale;
         const QRectF tag(tip.x() + 15 * scale, tip.y() + 19 * scale, tw, 17 * scale);

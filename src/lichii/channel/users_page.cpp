@@ -496,10 +496,10 @@ void UsersPage::paintEvent(QPaintEvent*) {
     Art::PaintBackdrop(p, Canvas::Rect(this));
 
     p.setPen(Theme::Ink());
-    p.setFont(Spotlight::Font(28, 750));
+    p.setFont(Theme::Font(28, 750));
     p.drawText(QRectF(0, 28, Canvas::Width(this), 40), Qt::AlignCenter, tr("Users"));
     p.setPen(Theme::InkSoft());
-    p.setFont(Spotlight::Font(14, 550));
+    p.setFont(Theme::Font(14, 550));
     p.drawText(QRectF(0, 68, Canvas::Width(this), 24), Qt::AlignCenter,
                editable ? tr("Pick the user to play as. Each user keeps its own saves.")
                         : tr("Close the game to switch or change users."));
@@ -547,7 +547,7 @@ void UsersPage::paintEvent(QPaintEvent*) {
             p.drawEllipse(picture.adjusted(-7, -7, 7, 7));
         }
         p.setPen(i == current && !IsAddCard(i) ? Theme::Ink() : Theme::InkSoft());
-        p.setFont(Spotlight::Font(15, i == current ? 750 : 600));
+        p.setFont(Theme::Font(15, i == current ? 750 : 600));
         QString label = tr("Add user");
         if (!IsAddCard(i)) {
             if (const auto uuid = manager.GetUser(static_cast<std::size_t>(i))) {
@@ -594,7 +594,7 @@ void UsersPage::paintEvent(QPaintEvent*) {
             break;
         }
         p.setPen(enabled ? Theme::Ink() : Theme::InkSoft());
-        p.setFont(Spotlight::Font(16, 700));
+        p.setFont(Theme::Font(16, 700));
         p.drawText(r, Qt::AlignCenter, label);
     }
 }

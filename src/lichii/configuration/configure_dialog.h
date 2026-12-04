@@ -228,6 +228,12 @@ private:
     Spotlight::ToggleSwitch* start_fullscreen = nullptr;
     QSlider* background_tone = nullptr;
     QSlider* channel_music_volume = nullptr;
+    QSlider* channel_background_opacity = nullptr;
+    // Channel colours picked here (#rrggbb, empty for the theme's), saved on OK.
+    QString channel_menu_color;
+    QString channel_button_color;
+    QString channel_highlight_color;
+    bool channel_colors_shown = false;
     std::optional<Settings::LauncherStyle> pending_launcher_style;
     QCheckBox* pause_menu_chord = nullptr;
     int controls_category = -1;
