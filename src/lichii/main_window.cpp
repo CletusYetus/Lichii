@@ -628,6 +628,9 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 
     UpdateWindowTitle();
 
+    // Open on the saved home screen straight away, so the window never shows another one first.
+    ApplyLauncherStyle(UISettings::values.launcher_style.GetValue());
+
     show();
 
 #ifdef ENABLE_UPDATE_CHECKER
