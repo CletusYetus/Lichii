@@ -106,15 +106,15 @@ AboutDialog::AboutDialog(QWidget* parent) : Spotlight::Dialog(parent) {
             ? std::string{Common::g_build_version}
             : fmt::format("{} ({:.10})", Common::g_build_version, Common::g_scm_rev);
     static const std::string lichii_build =
-        fmt::format("tvscreenlichi (nx2 {:.10}) | {} | {} | {}", Common::g_scm_rev,
-                    std::string{Common::g_build_name}, version, std::string{Common::g_compiler_id});
+        fmt::format("{} | {} | {}", std::string{Common::g_build_name}, version,
+                    std::string{Common::g_compiler_id});
 
     const auto override_build =
         fmt::format(fmt::runtime(std::string(Common::g_title_bar_format_idle)), build_id);
     const auto lichii_build_version = override_build.empty() ? lichii_build : override_build;
 
     setObjectName(QStringLiteral("AboutDialog"));
-    setWindowTitle(tr("About tvscreenlichi"));
+    setWindowTitle(tr("About Lichii"));
     setFixedWidth(540);
 
     auto* layout = new QVBoxLayout(this);
@@ -130,7 +130,7 @@ AboutDialog::AboutDialog(QWidget* parent) : Spotlight::Dialog(parent) {
     identity_row->addWidget(logo);
     auto* identity = new QVBoxLayout;
     identity->setSpacing(4);
-    auto* name = new QLabel(QStringLiteral("tvscreenlichi"), this);
+    auto* name = new QLabel(QStringLiteral("Lichii"), this);
     name->setFont(Spotlight::DisplayFont(34));
     identity->addWidget(name);
     QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
