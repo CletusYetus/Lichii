@@ -14,6 +14,7 @@
 #include "lichii/spotlight/shader_chip.h"
 #include "lichii/spotlight/theme.h"
 #include "lichii/spotlight/widgets.h"
+#include "qt_common/config/uisettings.h"
 
 namespace Spotlight {
 
@@ -149,8 +150,34 @@ private:
 };
 
 InGameBar::InGameBar(QWidget* parent) : QStatusBar(parent), contents(new QWidget(this)) {
-    setStyleSheet(QStringLiteral("QWidget { background: transparent; }"));
-    setFixedHeight(Height);
+    if (UISettings::ClassicWindow()) {
+        // The old status bar: the theme draws it, labels report the game, messages show on the
+        // left. The chips below are built but stay hidden.
+        contents->hide();
+        const auto label = [this](bool permanent) {
+            auto* l = new QLabel(this);
+            l->setContentsMargins(4, 0, 4, 0);
+            l->setTextFormat(Qt::PlainText);
+            if (permanent) {
+                addPermanentWidget(l);
+            } else {
+                addWidget(l);
+            }
+            return l;
+        };
+        classic = new ClassicLabels{};
+        classic->shaders = label(false);
+        classic->shaders->hide();
+        classic->renderer = label(true);
+        classic->mode = label(true);
+        classic->speed = label(true);
+        classic->speed->hide();
+        classic->fps = label(true);
+        classic->frame = label(true);
+    } else {
+        setStyleSheet(QStringLiteral("QWidget { background: transparent; }"));
+        setFixedHeight(Height);
+    }
     setSizeGripEnabled(false);
     auto* layout = new QHBoxLayout(contents);
     layout->setContentsMargins(6, 1, 6, 0);
@@ -185,7 +212,20 @@ InGameBar::InGameBar(QWidget* parent) : QStatusBar(parent), contents(new QWidget
 }
 
 void InGameBar::SetConfiguration(const QString& renderer, const QString& mode) {
+    if (classic) {
+        classic->renderer->setText(renderer.toUpper());
+        classic->mode->setText(mode.toUpper());
+    }
     configuration->SetText(tr("%1 · %2").arg(renderer, mode));
+}
+
+void InGameBar::SetShaderProgress(int building, int remaining) {
+    shaders->SetProgress(building, remaining);
+    if (classic) {
+        const int count = building > 0 ? building : remaining;
+        classic->shaders->setText(tr("Building: %n shader(s)", "", count));
+        classic->shaders->setVisible(count > 0);
+    }
 }
 
 void InGameBar::SetStats(double fps, double generated, double frame_ms, bool at_target,
@@ -197,6 +237,16 @@ void InGameBar::SetStats(double fps, double generated, double frame_ms, bool at_
                                                          : QStringLiteral("—"),
                  at_target);
     metrics->setToolTip(details);
+    if (classic) {
+        const bool fps_known = std::isfinite(fps) && fps > 0;
+        classic->fps->setText(fps_known ? tr("Game: %1 FPS").arg(fps + (fg ? generated : 0), 0,
+                                                                  'f', 0)
+                                        : QString{});
+        classic->frame->setText(std::isfinite(frame_ms) && frame_ms > 0
+                                    ? tr("Frame: %1 ms").arg(frame_ms, 0, 'f', 2)
+                                    : QString{});
+        classic->fps->setToolTip(details);
+    }
 }
 
 void InGameBar::SetSpeedStatus(const QString& description) {
@@ -204,6 +254,10 @@ void InGameBar::SetSpeedStatus(const QString& description) {
         speed->SetText(description);
     }
     speed->setVisible(!description.isEmpty());
+    if (classic) {
+        classic->speed->setText(description);
+        classic->speed->setVisible(!description.isEmpty());
+    }
 }
 
 void InGameBar::SetCollapsed(bool collapsed_) {
@@ -211,6 +265,10 @@ void InGameBar::SetCollapsed(bool collapsed_) {
         return;
     }
     collapsed = collapsed_;
+    if (classic) {
+        // The old bar is shown or hidden whole, by the window.
+        return;
+    }
     contents->setVisible(!collapsed);
     setFixedHeight(collapsed ? CollapsedHeight : Height + extra_height);
     setCursor(collapsed ? Qt::PointingHandCursor : Qt::ArrowCursor);
@@ -220,12 +278,16 @@ void InGameBar::SetCollapsed(bool collapsed_) {
 
 void InGameBar::SetExtraHeight(int extra) {
     extra_height = extra;
-    if (!collapsed) {
+    if (!collapsed && !classic) {
         setFixedHeight(Height + extra_height);
     }
 }
 
-void InGameBar::paintEvent(QPaintEvent*) {
+void InGameBar::paintEvent(QPaintEvent* event) {
+    if (classic) {
+        QStatusBar::paintEvent(event);
+        return;
+    }
     QPainter painter(this);
     const QColor border = Color::Divider();
     if (!collapsed) {
@@ -247,7 +309,7 @@ void InGameBar::paintEvent(QPaintEvent*) {
 }
 
 void InGameBar::mousePressEvent(QMouseEvent* event) {
-    if (collapsed && event->button() == Qt::LeftButton) {
+    if (collapsed && !classic && event->button() == Qt::LeftButton) {
         emit ExpandRequested();
         return;
     }
@@ -256,6 +318,9 @@ void InGameBar::mousePressEvent(QMouseEvent* event) {
 
 void InGameBar::resizeEvent(QResizeEvent* event) {
     QStatusBar::resizeEvent(event);
+    if (classic) {
+        return;
+    }
     contents->setGeometry(rect());
     notice->setText(
         notice->fontMetrics().elidedText(currentMessage(), Qt::ElideRight, notice->width()));

@@ -107,6 +107,9 @@
 
 #include "util/clickable_label.h"
 #include "util/controller_navigation.h"
+#include "lichii/channel/dialog_keys.h"
+#include <QAbstractItemView>
+#include <QMenuBar>
 #include "util/overlay_dialog.h"
 
 #include "multiplayer/state.h"
@@ -577,6 +580,9 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     Common::FS::CreateEdenPaths();
     this->config = std::make_unique<QtConfig>();
     const bool first_start = UISettings::values.first_start.GetValue();
+    // Basic keeps the old window (system title bar, classic theme) for the whole session.
+    UISettings::SetClassicWindow(UISettings::values.launcher_style.GetValue() ==
+                                 Settings::LauncherStyle::Classic);
 
     Common::Log::Filter filter;
     filter.ParseFilterString(Settings::values.log_filter.GetValue());
@@ -1364,6 +1370,12 @@ void MainWindow::InitializeWidgets() {
     // The home screens share one slot: Spotlight (upstream's launcher), Basic and Channel.
     home_stack = new QStackedWidget(content);
     home_stack->addWidget(launcher);
+    launcher->EnableControllerNavigation(QtCommon::system->HIDCore(),
+                                         [this] { return !emulation_running; });
+    basic_navigation = new ControllerNavigation(QtCommon::system->HIDCore(), this);
+    // Queued: the controller reports presses while holding its own lock.
+    connect(basic_navigation, &ControllerNavigation::TriggerKeyboardEvent, this,
+            &MainWindow::BasicControllerKey, Qt::QueuedConnection);
     basic_page = new QWidget(home_stack);
     basic_page->setObjectName(QStringLiteral("basicHome"));
     auto* basic_layout = new QStackedLayout(basic_page);
@@ -3561,7 +3573,7 @@ void MainWindow::OnEmulationStopped() {
     status_bar_update_timer.stop();
     ingame_bar->hide();
     ingame_menu->hide();
-    ingame_bar->Shaders()->SetProgress(0, 0);
+    ingame_bar->SetShaderProgress(0, 0);
     ingame_bar->SetStats(0, 0, 0, false, {});
     session_status_text.clear();
     renderer_status_action->setEnabled(!UISettings::values.has_broken_vulkan);
@@ -5183,12 +5195,24 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
                                                        : game_list_placeholder);
         launcher->SetMenuBarForced(true);
         show_page(basic_page);
+        // BasicControllerKey drives the list, so it can also reach the menu bar.
+        game_list->SetControllerNavigation(false);
         active_launcher_style = Settings::LauncherStyle::Classic;
+    };
+    // Only the chosen home screen stays loaded: leaving Channel unloads it (not while a game it
+    // suspended is open, which it still shows).
+    const auto unload_channel = [this] {
+        if (channel_home && !emulation_running) {
+            home_stack->removeWidget(channel_home);
+            channel_home->deleteLater();
+            channel_home = nullptr;
+        }
     };
     try {
         switch (style) {
         case Settings::LauncherStyle::Classic:
             show_basic();
+            unload_channel();
             break;
         case Settings::LauncherStyle::Channel:
             if (!channel_home) {
@@ -5225,6 +5249,7 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
             launcher->SetMenuBarForced(false);
             show_page(channel_home);
             channel_home->setFocus(Qt::OtherFocusReason);
+            game_list->SetControllerNavigation(false);
             active_launcher_style = Settings::LauncherStyle::Channel;
             break;
         case Settings::LauncherStyle::Spotlight:
@@ -5232,15 +5257,96 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
             launcher->AttachLibrary();
             launcher->SetMenuBarForced(false);
             show_page(launcher);
+            // The launcher drives the list with the controller, with its buttons around it.
+            game_list->SetControllerNavigation(false);
+            unload_channel();
             active_launcher_style = Settings::LauncherStyle::Spotlight;
             break;
         }
     } catch (const std::exception& e) {
         LOG_ERROR(Frontend, "Home screen failed to start ({}), falling back to Basic", e.what());
         show_basic();
+        unload_channel();
     }
     if (UISettings::values.launcher_style.GetValue() != active_launcher_style) {
         UISettings::values.launcher_style = active_launcher_style;
+    }
+    const bool classic = active_launcher_style == Settings::LauncherStyle::Classic;
+    if (isVisible() && classic != UISettings::ClassicWindow()) {
+        QTimer::singleShot(0, this, &MainWindow::OfferRestartForWindowLook);
+    }
+}
+
+void MainWindow::BasicControllerKey(Qt::Key key) {
+    if (active_launcher_style != Settings::LauncherStyle::Classic || emulation_running ||
+        !basic_page->isVisible()) {
+        return;
+    }
+    // An open menu takes the keys first (left and right move along the menu bar), then a
+    // settings window over the main window.
+    if (QWidget* popup = QApplication::activePopupWidget()) {
+        QKeyEvent press(QEvent::KeyPress, key == Qt::Key_Enter ? Qt::Key_Return : key,
+                        Qt::NoModifier);
+        QCoreApplication::sendEvent(popup, &press);
+        return;
+    }
+    if (!isActiveWindow()) {
+        Channel::SendKeyToDialog(this, key);
+        return;
+    }
+    const auto open_menu_bar = [this] {
+        const auto actions = menuBar()->actions();
+        if (menuBar()->isVisible() && !actions.isEmpty()) {
+            menuBar()->setActiveAction(actions.front());
+        }
+    };
+    QAbstractItemView* view = game_list->CurrentView();
+    if (!home_library_available || view == nullptr || !view->isVisible()) {
+        if (key == Qt::Key_Up || key == Qt::Key_Enter || key == Qt::Key_Return) {
+            open_menu_bar();
+        }
+        return;
+    }
+    if (key == Qt::Key_Escape) {
+        return;
+    }
+    if (!view->hasFocus()) {
+        view->setFocus(Qt::OtherFocusReason);
+    }
+    const QModelIndex before = view->currentIndex();
+    QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+    QCoreApplication::sendEvent(view, &press);
+    if (key == Qt::Key_Up && view->currentIndex() == before) {
+        // Up from the first game opens the menu bar.
+        open_menu_bar();
+    }
+}
+
+void MainWindow::OfferRestartForWindowLook() {
+    const bool classic = active_launcher_style == Settings::LauncherStyle::Classic;
+    if (classic == UISettings::ClassicWindow()) {
+        return;
+    }
+    const QString text = classic
+                             ? tr("Basic uses the old window. It appears when Lichii starts again.")
+                             : tr("This home screen uses the Lichii window. It appears when Lichii "
+                                  "starts again.");
+    if (emulation_running) {
+        QMessageBox::information(this, tr("Restart needed"), text);
+        return;
+    }
+    QMessageBox box(QMessageBox::Question, tr("Restart needed"), text, QMessageBox::NoButton, this);
+    QPushButton* restart = box.addButton(tr("Restart now"), QMessageBox::AcceptRole);
+    box.addButton(tr("Later"), QMessageBox::RejectRole);
+    box.setDefaultButton(restart);
+    box.exec();
+    if (box.clickedButton() != restart) {
+        return;
+    }
+    config->SaveAllValues();
+    restart_requested = true;
+    if (!close()) {
+        restart_requested = false;
     }
 }
 
@@ -6552,7 +6658,9 @@ void MainWindow::OnFocusLibrarySearch() {
 
 void MainWindow::OnToggleStatusBar() {
     ingame_bar->SetCollapsed(!ui->action_Show_Status_Bar->isChecked());
-    ingame_bar->setVisible(emulation_running && !ingame_fullscreen && !loading_screen->isVisible());
+    // The old status bar (Basic) hides whole when switched off, as it always did.
+    ingame_bar->setVisible(emulation_running && !ingame_fullscreen && !loading_screen->isVisible() &&
+                           (!ingame_bar->Classic() || ui->action_Show_Status_Bar->isChecked()));
     UpdateLetterboxBars();
 }
 
@@ -7803,7 +7911,7 @@ void MainWindow::UpdateStatusBar() {
     }
     dlss_evaluations = dlss.evaluations;
     const int left = std::max(shader_notify.ShadersLeft(), 0);
-    ingame_bar->Shaders()->SetProgress(shaders_building, left);
+    ingame_bar->SetShaderProgress(shaders_building, left);
     if (fullscreen_shader_toast && ingame_fullscreen && left > 0) {
         if (!fullscreen_shader_active) {
             fullscreen_shader_active = true;
@@ -8557,6 +8665,14 @@ void MainWindow::UpdateUITheme() {
 
     if (current_theme.isEmpty())
         current_theme = default_theme;
+    if (UISettings::ClassicWindow()) {
+        // The old window wears the classic theme nearest the Lichii one; the saved theme stays.
+        if (current_theme == QLatin1String(Spotlight::DarkTheme)) {
+            current_theme = QStringLiteral("colorful_dark");
+        } else if (current_theme == QLatin1String(Spotlight::LightTheme)) {
+            current_theme = QStringLiteral("colorful");
+        }
+    }
 
     const bool light = current_theme == QLatin1String(Spotlight::LightTheme);
     const bool spotlight = light || current_theme == QLatin1String(Spotlight::DarkTheme);

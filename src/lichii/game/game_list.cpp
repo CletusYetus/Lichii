@@ -199,7 +199,7 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
                 // Hidden behind another home screen (Channel), the list must not take the
                 // controller's presses: the d-pad would move its unseen selection and A would
                 // start that game.
-                if (!this->isVisible()) {
+                if (!this->isVisible() || !controller_navigation_enabled) {
                     return;
                 }
                 QKeyEvent* event = new QKeyEvent(QEvent::KeyPress, key, Qt::NoModifier);

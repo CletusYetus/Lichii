@@ -56,6 +56,7 @@
 #endif
 
 class QtConfig;
+class ControllerNavigation;
 class EmuThread;
 class GameList;
 class GImageInfo;
@@ -459,6 +460,17 @@ private slots:
     void ApplyLauncherStyle(Settings::LauncherStyle style);
     void SetHomeInlineEmulation(bool running);
     void ShowLauncherStyleChooser(bool startup);
+    /// Basic's old window, or back from it: the frame and theme change only at a restart.
+    void OfferRestartForWindowLook();
+    /// Player 1's controller on the Basic home screen: the d-pad through the game list and up
+    /// into the menu bar, A presses, B backs out; menus and settings windows follow it too.
+    void BasicControllerKey(Qt::Key key);
+
+public:
+    /// Set when the user chose to restart Lichii; main() starts it again once this one has closed.
+    static inline bool restart_requested = false;
+
+private:
     // F11 and Esc on the home screens, while no game runs.
     bool HomeLooksFullscreen() const;
     void SetHomeFullscreen(bool fullscreen);
@@ -648,6 +660,7 @@ private:
     QImage paused_frame;
     bool audio_muted_before_suspend = false;
     Settings::LauncherStyle active_launcher_style{Settings::LauncherStyle::Spotlight};
+    ControllerNavigation* basic_navigation = nullptr;
     bool home_library_available = false;
     QByteArray home_geometry;
     Spotlight::RunningTitleBar* running_title_bar = nullptr;

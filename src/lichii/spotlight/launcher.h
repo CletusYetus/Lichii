@@ -4,12 +4,19 @@
 #pragma once
 
 #include <QImage>
+#include <QPersistentModelIndex>
 #include <QPixmap>
 #include <QThreadPool>
 #include <QVariantAnimation>
 #include <QWidget>
 
+#include <functional>
+
 class QAction;
+class ControllerNavigation;
+namespace Core::HID {
+class HIDCore;
+}
 class GameList;
 class GameListPlaceholder;
 class QMainWindow;
@@ -57,6 +64,9 @@ public:
     void AttachLibrary();
     // Keeps the menu bar shown, for the Basic home screen.
     void SetMenuBarForced(bool forced);
+    // Player 1's controller moves through the launcher while `allowed` says so: the d-pad through
+    // the library and up into the buttons above it, A presses, B steps back.
+    void EnableControllerNavigation(Core::HID::HIDCore& hid_core, std::function<bool()> allowed);
 
 signals:
     void RescanRequested();
@@ -77,6 +87,10 @@ private:
     BackdropScene Scene(QSize pixels, qreal ratio) const;
     static QImage RenderBackdrop(const BackdropScene& scene);
     void RequestBackdrop();
+    void ControllerKey(Qt::Key key);
+    // Rows of the focusable controls outside the library, top to bottom, left to right.
+    QList<QList<QWidget*>> ControlRows() const;
+    void FocusNearest(const QList<QWidget*>& row, int x);
 
     QMainWindow* owner;
     GameList* games;
@@ -111,6 +125,13 @@ private:
     u64 art_id = 0;
     qint64 art_key = 0;
     QVariantAnimation fade;
+    ControllerNavigation* navigation = nullptr;
+    std::function<bool()> navigation_allowed;
+    // While hidden behind another home screen the launcher doesn't follow the selection (no art is
+    // loaded for it); it catches up when it shows.
+    bool selection_pending = false;
+    QPersistentModelIndex pending_game;
+    int pending_count = 0;
 };
 
 } // namespace Spotlight

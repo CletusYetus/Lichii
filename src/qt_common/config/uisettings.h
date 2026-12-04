@@ -44,6 +44,11 @@ inline constexpr u32 AutomaticGameIconSize = 513;
 bool IsDarkTheme();
 bool IsLichiiTheme();
 
+/// The Basic home screen keeps the old window: the system title bar and a classic theme in place of
+/// the Lichii one. Decided once when Lichii starts, from the saved home screen.
+void SetClassicWindow(bool classic);
+bool ClassicWindow();
+
 struct ContextualShortcut {
     std::string keyseq;
     std::string controller_keyseq;

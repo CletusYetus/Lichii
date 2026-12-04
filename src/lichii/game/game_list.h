@@ -83,6 +83,14 @@ public:
 
     void SetFilterFocus();
     GameListSearchField* SearchField() const;
+    /// The view showing the library now (list, grid or carousel).
+    QAbstractItemView* CurrentView() const {
+        return m_currentView;
+    }
+    /// Off while a home screen that drives the list with the controller itself shows it.
+    void SetControllerNavigation(bool enabled) {
+        controller_navigation_enabled = enabled;
+    }
     void SetFilterText(const QString& text);
     void SetPlatform(Lichii::LibraryPlatform platform);
     void SetLibrarySort(Lichii::LibrarySort sort);
@@ -210,6 +218,7 @@ private:
     Settings::GameListMode game_list_mode;
 
     ControllerNavigation* controller_navigation = nullptr;
+    bool controller_navigation_enabled = true;
 
     QVariantAnimation* vertical_scroll = nullptr;
     QVariantAnimation* horizontal_scroll = nullptr;
