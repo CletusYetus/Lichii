@@ -66,9 +66,4 @@ struct Result {
     return state == State::Suspended ? Result{State::Running, false, true} : Result{state};
 }
 
-// Whether Lichii's pointers and menus may read controller input in this state.
-[[nodiscard]] constexpr bool LichiiOwnsInput(State state) {
-    return state != State::Running;
-}
-
 } // namespace Channel::GameState

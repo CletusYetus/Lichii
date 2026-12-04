@@ -157,8 +157,9 @@ struct Values {
     Setting<std::string> channel_button_color{linkage, {}, "channel_button_color", Category::Ui};
     Setting<std::string> channel_highlight_color{linkage, {}, "channel_highlight_color",
                                                  Category::Ui};
-    // Channel: the player's birthday as "MM-dd"; on that day the home says Happy birthday!
-    Setting<std::string> channel_birthday{linkage, "12-30", "channel_birthday", Category::Ui};
+    // Channel: the player's birthday as "MM-dd", empty for none; on that day the home says
+    // Happy birthday!
+    Setting<std::string> channel_birthday{linkage, {}, "channel_birthday", Category::Ui};
     // Channel performance: frames per second for animations, memory for scaled pictures (MB),
     // moving pictures (GIF art) and the random tile effects.
     Setting<int> channel_fps{linkage, 60, "channel_fps", Category::Ui};

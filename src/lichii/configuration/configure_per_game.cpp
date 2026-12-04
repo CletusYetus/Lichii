@@ -687,7 +687,8 @@ void ConfigurePerGame::BuildSettings() {
         tr("Artwork"),
         archive_icon_file ? tr("How this game looks in your library. Icons go into the game file.")
                           : tr("How this game looks in your library. Stays on this PC."),
-        QStringLiteral("image"), Tints::Gold());
+        QStringLiteral("image"), Tints::Gold(), {},
+        !UISettings::values.alternate_home_screens.GetValue());
     const int info = settings_page->AddCategory(
         tr("Info"), tr("What Lichii knows about this game and its file"), QStringLiteral("info"),
         Tints::Lavender(), tr("Info and file"), true);
@@ -1502,7 +1503,8 @@ void ConfigurePerGame::BuildArtworkPage(int category) {
     music_side->addWidget(SettingsPage::Text(tr("Game music"), 13, 600, true));
     auto* music_hint = SettingsPage::Text(
         tr("Plays on the Channel home while this game is selected, in place of the menu music. "
-           "Use the game's soundtrack or any song you have as an MP3, WAV, WMA or M4A file."),
+           "Use the game's soundtrack or any song you have as an MP3, WAV, WMA, M4A or AAC "
+           "file."),
         12, 400);
     Spotlight::SetTextColor(music_hint, Color::TextMuted());
     music_hint->setWordWrap(true);
@@ -1511,9 +1513,9 @@ void ConfigurePerGame::BuildArtworkPage(int category) {
     music_side->addWidget(music_name);
     const auto update_music_name = [this, music_name] {
         const QString path = Channel::Art::MusicPath(title_id);
-        music_name->setText(path.isEmpty() ? tr("No music set.")
-                                           : tr("Set: %1").arg(QFileInfo(path).suffix().toUpper() +
-                                                               tr(" file")));
+        music_name->setText(path.isEmpty()
+                                ? tr("No music set.")
+                                : tr("Set: %1 file").arg(QFileInfo(path).suffix().toUpper()));
     };
     update_music_name();
     auto* music_actions = new QHBoxLayout;
@@ -1558,7 +1560,8 @@ void ConfigurePerGame::BuildArtworkPage(int category) {
     });
 
     layout->addStretch(1);
-    settings_page->AddBlock(category, page, tr("Artwork"));
+    settings_page->AddBlock(category, page, tr("Artwork"),
+                            !UISettings::values.alternate_home_screens.GetValue());
     UpdateIconPreview(shown_icon);
     UpdateBannerPreview();
 }

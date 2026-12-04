@@ -393,7 +393,8 @@ void UsersPage::ChangeBirthday() {
         QStringLiteral("2000-") +
             QString::fromStdString(UISettings::values.channel_birthday.GetValue()),
         QStringLiteral("yyyy-MM-dd"));
-    const QDate shown = saved.isValid() ? saved : QDate(2000, 12, 30);
+    // With no birthday set the picker starts at today.
+    const QDate shown = saved.isValid() ? saved : QDate::currentDate();
     auto* picker = new DatePicker(tr("Birthday"), shown.month(), shown.day(), this);
     connect(picker, &DatePicker::Cancelled, this, &UsersPage::CloseChild);
     connect(picker, &DatePicker::Accepted, this, [this](int month, int day) {

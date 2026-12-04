@@ -49,12 +49,7 @@ TEST_CASE("Starting another game while one is suspended asks first", "[channel][
     REQUIRE_FALSE(Transition(State::Stopped, Event::StartOther).ask_to_switch);
 }
 
-TEST_CASE("Lichii reads no input while the game runs", "[channel][game_state]") {
-    REQUIRE_FALSE(LichiiOwnsInput(State::Running));
-    REQUIRE(LichiiOwnsInput(State::Paused));
-    REQUIRE(LichiiOwnsInput(State::Suspended));
-    REQUIRE(LichiiOwnsInput(State::Stopped));
-    // The game quitting by itself always lands on Stopped.
+TEST_CASE("A game that quits by itself always lands on Stopped", "[channel][game_state]") {
     REQUIRE(Transition(State::Suspended, Event::Stopped).state == State::Stopped);
     REQUIRE(Transition(State::Running, Event::Stopped).state == State::Stopped);
 }

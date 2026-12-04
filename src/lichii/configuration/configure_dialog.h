@@ -239,6 +239,7 @@ private:
     QString channel_highlight_color;
     bool channel_colors_shown = false;
     QDateEdit* channel_birthday = nullptr;
+    bool channel_birthday_changed = false; // Saved only once the player picks a day.
     QSlider* channel_fps = nullptr;
     QSlider* channel_cache_mb = nullptr;
     QCheckBox* channel_animated_art = nullptr;

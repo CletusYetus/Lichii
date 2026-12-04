@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <memory>
+
 #include <QStatusBar>
 
 class QLabel;
@@ -66,7 +68,7 @@ private:
         QLabel* fps;
         QLabel* frame;
     };
-    ClassicLabels* classic = nullptr;
+    std::unique_ptr<ClassicLabels> classic;
 };
 
 } // namespace Spotlight

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <numbers>
@@ -13,6 +14,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QHash>
 #include <QHBoxLayout>
 #include <QIcon>
@@ -29,25 +31,20 @@
 #include <QSet>
 #include <QStandardItemModel>
 #include <QWheelEvent>
+#include <QtConcurrent/QtConcurrentRun>
 
-#include "frontend_common/play_time_manager.h"
-#include "lichii/channel/canvas.h"
-#include "lichii/channel/channel_art.h"
-#include "lichii/channel/channel_theme.h"
 #include "common/param_package.h"
 #include "common/settings.h"
+#include "core/core.h"
+#include "core/hle/service/acc/profile_manager.h"
+#include "frontend_common/play_time_manager.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
 #include "input_common/main.h"
+#include "lichii/channel/canvas.h"
+#include "lichii/channel/channel_art.h"
+#include "lichii/channel/channel_theme.h"
 #include "lichii/channel/controllers_page.h"
-#include "lichii/channel/users_page.h"
-#include "core/core.h"
-#include "core/hle/service/acc/profile_manager.h"
-#include "network/announce_multiplayer_session.h"
-#include "qt_common/qt_common.h"
-#include <QFutureWatcher>
-#include <QtConcurrent/QtConcurrentRun>
-#include <atomic>
 #include "lichii/channel/dialog_keys.h"
 #include "lichii/channel/home.h"
 #include "lichii/channel/intro.h"
@@ -56,14 +53,17 @@
 #include "lichii/channel/order.h"
 #include "lichii/channel/path_case.h"
 #include "lichii/channel/sounds.h"
+#include "lichii/channel/users_page.h"
 #include "lichii/game/artwork_image.h"
 #include "lichii/game/game_list.h"
 #include "lichii/spotlight/hero_art.h"
 #include "lichii/spotlight/theme.h"
 #include "lichii/spotlight/top_bar.h"
 #include "lichii/util/controller_navigation.h"
+#include "network/announce_multiplayer_session.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/game_list_p.h"
+#include "qt_common/qt_common.h"
 
 namespace Channel {
 
@@ -252,7 +252,7 @@ void PaintBannerArt(QPainter& p, const QRectF& rect, const Tile& tile, const QIm
     p.restore();
 }
 
-// Draws the art of a tile with its TV effect at progress t (0..1) applied.
+// What a tile shows, drawn into the given rectangle.
 using Content = std::function<void(QPainter&, const QRectF&)>;
 
 // Draws what content paints into rect with a TV effect at progress t (0..1) applied.
@@ -408,7 +408,6 @@ void PaintEmptyScreen(QPainter& p, const QRectF& rect) {
     }
 }
 
-// An outline chat bubble, the glyph of the Discord button.
 constexpr QLatin1StringView BlankPrefix{"#blank"};
 
 // An empty place in the grid: a tile without a game.
@@ -433,6 +432,7 @@ void PaintLegs(QPainter& p, const QRectF& r, qreal length, qreal stride) {
     p.restore();
 }
 
+// An outline chat bubble, the glyph of the Discord button.
 void PaintBubble(QPainter& p, const QRectF& r, const QColor& color) {
     p.save();
     p.setPen(QPen(color, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
@@ -809,7 +809,8 @@ QRectF Home::DiscordRect() const {
     const qreal w = Canvas::Width(this) < 640 ? 54 : 150; // Just the bubble on a very narrow window.
     const qreal h = 44;
     // Level with the middle of the user's picture.
-    return QRectF(Canvas::Width(this) - margin - chrome_width / Canvas::Scale(this) - w, UserRect().center().y() - h / 2, w, h);
+    return QRectF(Canvas::Width(this) - margin - chrome_width / Canvas::Scale(this) - w,
+                  UserRect().center().y() - h / 2, w, h);
 }
 
 QRectF Home::BarButtonRect(int button) const {
@@ -2645,30 +2646,30 @@ void Home::paintEvent(QPaintEvent*) {
     const QRectF bar = BarArea();
     const bool icons = BarIcons();
     if (!icons) {
-    QPainterPath shelf;
-    shelf.moveTo(bar.left(), bar.top() + 22);
-    shelf.cubicTo(bar.width() * 0.3, bar.top() + 22, bar.width() * 0.35, bar.top(),
-                  bar.center().x(), bar.top());
-    shelf.cubicTo(bar.width() * 0.65, bar.top(), bar.width() * 0.7, bar.top() + 22, bar.right(),
-                  bar.top() + 22);
-    shelf.lineTo(bar.bottomRight());
-    shelf.lineTo(bar.bottomLeft());
-    shelf.closeSubpath();
-    p.fillPath(shelf, Theme::Glass());
-    p.setPen(QPen(Theme::GlassEdge(), 1.5));
-    p.drawPath(shelf);
+        QPainterPath shelf;
+        shelf.moveTo(bar.left(), bar.top() + 22);
+        shelf.cubicTo(bar.width() * 0.3, bar.top() + 22, bar.width() * 0.35, bar.top(),
+                      bar.center().x(), bar.top());
+        shelf.cubicTo(bar.width() * 0.65, bar.top(), bar.width() * 0.7, bar.top() + 22,
+                      bar.right(), bar.top() + 22);
+        shelf.lineTo(bar.bottomRight());
+        shelf.lineTo(bar.bottomLeft());
+        shelf.closeSubpath();
+        p.fillPath(shelf, Theme::Glass());
+        p.setPen(QPen(Theme::GlassEdge(), 1.5));
+        p.drawPath(shelf);
     }
 
     const QDateTime clock = QDateTime::currentDateTime();
     if (!Compact()) {
-    p.setPen(Theme::Ink());
-    p.setFont(Theme::Font(30, 700));
-    p.drawText(QRectF(bar.center().x() - 160, bar.top() + 22, 320, 40), Qt::AlignCenter,
-               QLocale().toString(clock.time(), QLocale::ShortFormat));
-    p.setPen(Theme::InkSoft());
-    p.setFont(Theme::Font(14, 600));
-    p.drawText(QRectF(bar.center().x() - 160, bar.top() + 62, 320, 24), Qt::AlignCenter,
-               QLocale().toString(clock.date(), QStringLiteral("ddd d MMM")));
+        p.setPen(Theme::Ink());
+        p.setFont(Theme::Font(30, 700));
+        p.drawText(QRectF(bar.center().x() - 160, bar.top() + 22, 320, 40), Qt::AlignCenter,
+                   QLocale().toString(clock.time(), QLocale::ShortFormat));
+        p.setPen(Theme::InkSoft());
+        p.setFont(Theme::Font(14, 600));
+        p.drawText(QRectF(bar.center().x() - 160, bar.top() + 62, 320, 24), Qt::AlignCenter,
+                   QLocale().toString(clock.date(), QStringLiteral("ddd d MMM")));
     }
 
     for (int i = 0; i < static_cast<int>(BarButton::Count); ++i) {

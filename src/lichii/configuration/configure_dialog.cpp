@@ -1032,9 +1032,14 @@ void ConfigureDialog::BuildArtwork(int category) {
         // Any size works; a GIF also moves on the Channel tiles, its first frame shows elsewhere.
         const bool moving = Channel::Art::IsAnimated(path);
         const QImage image = ArtworkImage::SquareIcon(Channel::Art::Load(path, {4096, 4096}));
-        if (image.isNull() || !QtCommon::Game::SaveCustomArtwork(id, image)) {
+        if (image.isNull()) {
             QMessageBox::warning(this, tr("Invalid Image"),
                                  tr("Select a PNG, JPEG, BMP, WebP or GIF image."));
+            return;
+        }
+        if (!QtCommon::Game::SaveCustomArtwork(id, image)) {
+            QMessageBox::warning(this, tr("Icon not saved"),
+                                 tr("The icon couldn't be saved. The previous icon is kept."));
             return;
         }
         if (!moving || !Channel::Art::SetAnimated(id, Channel::Art::Slot::Icon, path)) {
@@ -1127,7 +1132,9 @@ void ConfigureDialog::BuildArtwork(int category) {
         QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
     });
     SettingsPage::AddRow(online, tr("Banner folder"),
-                         tr("Banners are kept here as <game ID>.jpg"), QStringLiteral("folder"),
+                         tr("Banners found online are kept here as <game ID>.jpg, picked ones "
+                            "as <game ID>.custom.jpg"),
+                         QStringLiteral("folder"),
                          Tints::Green(), open_folder);
 }
 
@@ -1489,21 +1496,26 @@ void ConfigureDialog::BuildChannel(int category) {
     channel_birthday = new QDateEdit(this);
     channel_birthday->setDisplayFormat(QStringLiteral("d MMMM"));
     channel_birthday->setCalendarPopup(true);
-    {
-        // Year 2000 so 29 February can be picked.
-        QDate day = QDate::fromString(
-            QStringLiteral("2000-") +
-                QString::fromStdString(UISettings::values.channel_birthday.GetValue()),
-            QStringLiteral("yyyy-MM-dd"));
-        if (!day.isValid()) {
-            day = QDate(2000, 12, 30);
-        }
-        channel_birthday->setDateRange(QDate(2000, 1, 1), QDate(2000, 12, 31));
-        channel_birthday->setDate(day);
-    }
+    // Year 2000 so 29 February can be picked.
+    channel_birthday->setDateRange(QDate(2000, 1, 1), QDate(2000, 12, 31));
+    const QDate birthday = QDate::fromString(
+        QStringLiteral("2000-") +
+            QString::fromStdString(UISettings::values.channel_birthday.GetValue()),
+        QStringLiteral("yyyy-MM-dd"));
+    // None is set until the player picks a day; until then the editor starts at today and
+    // nothing is saved.
+    const QDate today = QDate::currentDate();
+    channel_birthday->setDate(birthday.isValid() ? birthday
+                                                 : QDate(2000, today.month(), today.day()));
+    channel_birthday_changed = false;
+    connect(channel_birthday, &QDateEdit::dateChanged, this,
+            [this] { channel_birthday_changed = true; });
     SettingsPage::AddRow(look, tr("Birthday"),
-                         tr("Channel: on this day the home says Happy birthday! and the tiles "
-                            "dance"),
+                         birthday.isValid()
+                             ? tr("Channel: on this day the home says Happy birthday! and the "
+                                  "tiles dance")
+                             : tr("Channel: not set. Pick your birthday and on that day the home "
+                                  "says Happy birthday!"),
                          QStringLiteral("star"), Color::Accent(), channel_birthday);
 
     // Performance: how smooth the animations are, and how much they cost.
@@ -1622,7 +1634,7 @@ void ConfigureDialog::ApplyConfiguration() {
     if (channel_background_opacity != nullptr) {
         UISettings::values.channel_background_opacity = channel_background_opacity->value();
     }
-    if (channel_birthday != nullptr) {
+    if (channel_birthday != nullptr && channel_birthday_changed) {
         UISettings::values.channel_birthday =
             channel_birthday->date().toString(QStringLiteral("MM-dd")).toStdString();
     }
@@ -1797,13 +1809,21 @@ void ConfigureDialog::BuildSettings() {
     const int multiplayer =
         settings_page->AddCategory(tr("Multiplayer"), tr("Local wireless, LAN and online play"),
                                    QStringLiteral("users"), Tints::Green());
-    const int artwork = settings_page->AddCategory(
-        tr("Artwork"), tr("Icons and banners for your games, and where to find them online"),
-        QStringLiteral("image"), Tints::Gold());
-    const int channel_ui = settings_page->AddCategory(
-        tr("Channel UI settings"),
-        tr("The Channel home: music, animations, layout, colours and performance"),
-        QStringLiteral("sliders-horizontal"), Tints::Lavender());
+    // The Artwork and Channel pages come with the other home screens (General > Other home
+    // screens); without them Settings shows the same pages as before.
+    const bool alternates = UISettings::values.alternate_home_screens.GetValue();
+    const int artwork =
+        alternates ? settings_page->AddCategory(
+                         tr("Artwork"),
+                         tr("Icons and banners for your games, and where to find them online"),
+                         QStringLiteral("image"), Tints::Gold())
+                   : -1;
+    const int channel_ui =
+        alternates ? settings_page->AddCategory(
+                         tr("Channel UI settings"),
+                         tr("The Channel home: music, animations, layout, colours and performance"),
+                         QStringLiteral("sliders-horizontal"), Tints::Lavender())
+                   : -1;
     const int shortcuts = settings_page->AddCategory(
         tr("Shortcuts"), tr("Click a keyboard or controller binding to change it."),
         QStringLiteral("keyboard"), Tints::Gold());
@@ -1812,7 +1832,9 @@ void ConfigureDialog::BuildSettings() {
         BuildGeneral(general, library, controls);
     });
     settings_page->SetBuilder(library, [this, library] { BuildLibrary(library); });
-    settings_page->SetBuilder(channel_ui, [this, channel_ui] { BuildChannel(channel_ui); });
+    if (channel_ui >= 0) {
+        settings_page->SetBuilder(channel_ui, [this, channel_ui] { BuildChannel(channel_ui); });
+    }
     settings_page->SetBuilder(graphics, [this, graphics] { BuildGraphics(graphics); });
     settings_page->SetBuilder(audio, [this, audio] {
         auto& values = Settings::values;
@@ -1948,7 +1970,9 @@ void ConfigureDialog::BuildSettings() {
          }) {
         settings_page->AddPage(category, make, name);
     }
-    settings_page->SetBuilder(artwork, [this, artwork] { BuildArtwork(artwork); });
+    if (artwork >= 0) {
+        settings_page->SetBuilder(artwork, [this, artwork] { BuildArtwork(artwork); });
+    }
     settings_page->SetBuilder(shortcuts, [this, shortcuts] { BuildShortcuts(shortcuts); });
     using Spotlight::AdvancedSection;
     for (const auto& [category, text] : std::initializer_list<std::pair<int, QString>>{

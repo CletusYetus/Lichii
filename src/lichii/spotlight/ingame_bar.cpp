@@ -165,7 +165,7 @@ InGameBar::InGameBar(QWidget* parent) : QStatusBar(parent), contents(new QWidget
             }
             return l;
         };
-        classic = new ClassicLabels{};
+        classic = std::make_unique<ClassicLabels>();
         classic->shaders = label(true);
         classic->shaders->hide();
         classic->speed = label(true);

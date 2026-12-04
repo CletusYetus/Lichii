@@ -571,8 +571,9 @@ bool PointerLayer::eventFilter(QObject* watched, QEvent* event) {
                 Pointer::Clamp(player.position, static_cast<float>(width()),
                                static_cast<float>(height()));
         }
-    } else if (active && !sending && event->type() == QEvent::MouseMove) {
-        // The mouse moves player 1's pointer while it is over the window.
+    } else if (running && !sending && event->type() == QEvent::MouseMove) {
+        // The mouse moves player 1's pointer while it is over the window. Nothing is done under
+        // the other home screens, where the pointers aren't read.
         auto* widget = qobject_cast<QWidget*>(watched);
         if (widget && widget->window() == window() && parentWidget() &&
             parentWidget()->isAncestorOf(widget)) {

@@ -13,16 +13,6 @@ struct Shape {
     int rows;
 };
 
-// Columns follow the width the way the library grid does: as many tiles of at least min_tile as
-// fit, between 3 and 6. Three rows when there is room for them, two on short windows.
-[[nodiscard]] constexpr Shape ShapeFor(int width, int height, int min_tile = 220, int gap = 24) {
-    const int columns = std::clamp((width + gap) / std::max(1, min_tile + gap), 3, 6);
-    const int tile_w = (width - gap * (columns - 1)) / columns;
-    const int tile_h = tile_w * 9 / 16;
-    const int rows = (tile_h * 3 + gap * 2) <= height ? 3 : 2;
-    return {columns, rows};
-}
-
 // The Channel home's grid for a grid area of width x height: five by three when there is room,
 // fewer when tiles would get small. Asked-for columns (1-6) and rows (1-4) are kept while tiles
 // stay at least 70 x 50; 0 means fit to the window.

@@ -35,13 +35,14 @@ TEST_CASE("The game being played is always first", "[channel][order]") {
 }
 
 TEST_CASE("A rearranged order keeps the pinned game first", "[channel][order]") {
+    const std::string blank{"#blank"};
     const std::vector<std::string> custom{"b.nsp", "c.nsp"};
     // b and c as placed, then the rest (a, d) by title.
-    REQUIRE(Channel::Order::ArrangeCustom(paths, custom, std::string{}, by_title) ==
+    REQUIRE(Channel::Order::ArrangeWithGaps(paths, custom, std::string{}, blank, by_title) ==
             std::vector<int>{3, 0, 1, 2});
     // The pinned game comes first even when it was placed later.
-    REQUIRE(Channel::Order::ArrangeCustom(paths, custom, std::string{"c.nsp"}, by_title) ==
-            std::vector<int>{0, 3, 1, 2});
+    REQUIRE(Channel::Order::ArrangeWithGaps(paths, custom, std::string{"c.nsp"}, blank,
+                                            by_title) == std::vector<int>{0, 3, 1, 2});
 }
 
 TEST_CASE("Empty places the player left stay where they were", "[channel][order]") {

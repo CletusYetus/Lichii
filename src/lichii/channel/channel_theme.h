@@ -140,18 +140,16 @@ inline bool Birthday() {
     }
     cached_setting = setting;
     cached_today = now;
-    cached = [] {
-    const QDate day = QDate::fromString(
-        QStringLiteral("2000-") + QString::fromStdString(UISettings::values.channel_birthday.GetValue()),
-        QStringLiteral("yyyy-MM-dd"));
-    if (!day.isValid()) {
-        return false;
-    }
-    const QDate today = QDate::currentDate();
-    if (day.month() == 2 && day.day() == 29 && !QDate::isLeapYear(today.year())) {
-        return today.month() == 2 && today.day() == 28;
-    }
-    return today.month() == day.month() && today.day() == day.day();
+    cached = [&setting, &now] {
+        const QDate day = QDate::fromString(
+            QStringLiteral("2000-") + QString::fromStdString(setting), QStringLiteral("yyyy-MM-dd"));
+        if (!day.isValid()) {
+            return false;
+        }
+        if (day.month() == 2 && day.day() == 29 && !QDate::isLeapYear(now.year())) {
+            return now.month() == 2 && now.day() == 28;
+        }
+        return now.month() == day.month() && now.day() == day.day();
     }();
     return cached;
 }

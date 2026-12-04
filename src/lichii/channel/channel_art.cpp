@@ -14,6 +14,7 @@
 #include <QMovie>
 #include <QPushButton>
 #include <QPainter>
+#include <QSaveFile>
 
 #include "common/fs/path_util.h"
 #include "lichii/channel/channel_art.h"
@@ -269,9 +270,11 @@ void SetCustomOrder(const QStringList& paths) {
     if (!QDir().mkpath(Folder())) {
         return;
     }
-    QFile file(Folder() + QStringLiteral("/order.txt"));
-    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+    // Swapped in once complete, so a failed write keeps the earlier order.
+    QSaveFile file(Folder() + QStringLiteral("/order.txt"));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         file.write(paths.join(QLatin1Char('\n')).toUtf8());
+        file.commit();
     }
 }
 

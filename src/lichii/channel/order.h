@@ -46,43 +46,9 @@ template <typename Str, typename TitleLess>
 
 // Order after the player rearranged the tiles: `pinned` (the game being played or suspended, else
 // the last played one) first, then the games in the order of `custom`, then any game not in it
-// by title.
-template <typename Str, typename TitleLess>
-[[nodiscard]] std::vector<int> ArrangeCustom(const std::vector<Str>& paths,
-                                             const std::vector<Str>& custom, const Str& pinned,
-                                             TitleLess title_less) {
-    std::vector<int> order(paths.size());
-    std::iota(order.begin(), order.end(), 0);
-    // Each path's first place in `custom`, worked out once.
-    std::map<Str, int> place;
-    for (std::size_t i = 0; i < custom.size(); ++i) {
-        place.emplace(custom[i], static_cast<int>(i));
-    }
-    std::vector<int> ranks(paths.size());
-    for (std::size_t i = 0; i < paths.size(); ++i) {
-        const auto& path = paths[i];
-        if (pinned != Str{} && path == pinned) {
-            ranks[i] = -1;
-        } else if (const auto it = place.find(path); it != place.end()) {
-            ranks[i] = it->second;
-        } else {
-            ranks[i] = static_cast<int>(custom.size());
-        }
-    }
-    std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
-        const int ra = ranks[static_cast<std::size_t>(a)];
-        const int rb = ranks[static_cast<std::size_t>(b)];
-        if (ra != rb) {
-            return ra < rb;
-        }
-        return title_less(a, b);
-    });
-    return order;
-}
-
-// Like ArrangeCustom, but `custom` may hold `blank` entries: empty places the player moved games
-// around. They come back as -1 at the same places. The rest of the games follow by title, and
-// empty places at the end (or at the start, with no pinned game) are dropped.
+// by title. `custom` may hold `blank` entries: empty places the player moved games around. They
+// come back as -1 at the same places, and empty places at the end (or at the start, with no
+// pinned game) are dropped.
 template <typename Str, typename TitleLess>
 [[nodiscard]] std::vector<int> ArrangeWithGaps(const std::vector<Str>& paths,
                                                const std::vector<Str>& custom, const Str& pinned,

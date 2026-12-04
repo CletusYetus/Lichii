@@ -7,14 +7,6 @@
 
 using namespace Channel::Grid;
 
-TEST_CASE("Channel grid shape follows the window", "[channel][grid]") {
-    REQUIRE(ShapeFor(1100, 600).columns == 4);
-    REQUIRE(ShapeFor(600, 600).columns == 3);   // never fewer than three
-    REQUIRE(ShapeFor(4000, 2000).columns == 6); // never more than six
-    REQUIRE(ShapeFor(1100, 600).rows == 3);
-    REQUIRE(ShapeFor(1100, 300).rows == 2);
-}
-
 TEST_CASE("Channel home grid fits the window and honours the settings", "[channel][grid]") {
     // Automatic: five by three when there is room, fewer as the window shrinks, never zero.
     REQUIRE(FitShape(1000, 600, 0, 0, 20).columns == 5);
