@@ -13,30 +13,41 @@ TEST_CASE("Channel grid shape follows the window", "[channel][grid]") {
     REQUIRE(ShapeFor(4000, 2000).columns == 6); // never more than six
     REQUIRE(ShapeFor(1100, 600).rows == 3);
     REQUIRE(ShapeFor(1100, 300).rows == 2);
-    REQUIRE(PageCount(0, {4, 3}) == 1);
-    REQUIRE(PageCount(12, {4, 3}) == 1);
-    REQUIRE(PageCount(13, {4, 3}) == 2);
 }
 
-TEST_CASE("Channel grid cursor moves across pages and into the bar", "[channel][grid]") {
+TEST_CASE("Channel always has two screens and grows with the games", "[channel][grid]") {
+    REQUIRE(PageCount(0, {4, 3}) == 2);
+    REQUIRE(PageCount(12, {4, 3}) == 2);
+    REQUIRE(PageCount(24, {4, 3}) == 2);
+    REQUIRE(PageCount(25, {4, 3}) == 3);
+    REQUIRE(PageCount(49, {4, 3}) == 5);
+}
+
+TEST_CASE("Channel grid cursor stays on its page and reaches arrows, header and bar",
+          "[channel][grid]") {
     const Shape s{4, 3};
-    // Inside a page.
     REQUIRE(Step(0, 30, s, Move::Right).index == 1);
     REQUIRE(Step(5, 30, s, Move::Up).index == 1);
     REQUIRE(Step(1, 30, s, Move::Down).index == 5);
-    // Left edge of page 0 stays; right edge goes to the same row on the next page.
-    REQUIRE(Step(4, 30, s, Move::Left).index == 4);
-    REQUIRE(Step(3, 30, s, Move::Right).index == 12);
-    REQUIRE(Step(7, 30, s, Move::Right).index == 16);
-    REQUIRE(Step(16, 30, s, Move::Left).index == 7);
-    // Next page shorter than the row: land on the last tile.
-    REQUIRE(Step(23, 25, s, Move::Right).index == 24);
-    REQUIRE(Step(11, 13, s, Move::Right).index == 12);
-    // Down from the bottom row, or with no tile below, goes to the bar.
-    REQUIRE(Step(9, 30, s, Move::Down).to_bar);
-    REQUIRE(Step(2, 5, s, Move::Down).to_bar);
-    REQUIRE_FALSE(Step(0, 5, s, Move::Down).to_bar);
+    // Edges lead to the page arrows instead of jumping pages.
+    REQUIRE(Step(4, 30, s, Move::Left).exit == Exit::LeftArrow);
+    REQUIRE(Step(3, 30, s, Move::Right).exit == Exit::RightArrow);
+    REQUIRE(Step(12, 30, s, Move::Left).exit == Exit::LeftArrow);
+    REQUIRE(Step(12, 13, s, Move::Right).exit == Exit::RightArrow); // last tile
+    // Top row goes up to the header, bottom row down to the bar.
+    REQUIRE(Step(2, 30, s, Move::Up).exit == Exit::Top);
+    REQUIRE(Step(9, 30, s, Move::Down).exit == Exit::Bar);
+    REQUIRE(Step(2, 5, s, Move::Down).exit == Exit::Bar);
+    REQUIRE(Step(0, 5, s, Move::Down).index == 4);
     // Empty grid.
-    REQUIRE(Step(0, 0, s, Move::Right).index == -1);
-    REQUIRE(Step(0, 0, s, Move::Down).to_bar);
+    REQUIRE(Step(0, 0, s, Move::Right).exit == Exit::RightArrow);
+    REQUIRE(Step(0, 0, s, Move::Down).exit == Exit::Bar);
+}
+
+TEST_CASE("Entering a page keeps the slot where it can", "[channel][grid]") {
+    const Shape s{4, 3};
+    REQUIRE(EnterPage(1, 5, 30, s) == 17);
+    REQUIRE(EnterPage(1, 11, 14, s) == 13); // short page: its last tile
+    REQUIRE(EnterPage(1, 0, 12, s) == -1);  // empty second screen
+    REQUIRE(EnterPage(0, 0, 0, s) == -1);
 }

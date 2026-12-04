@@ -27,22 +27,35 @@ struct Shape {
     return shape.columns * shape.rows;
 }
 
-[[nodiscard]] constexpr int PageCount(int items, Shape shape) {
-    return std::max(1, (items + PageSize(shape) - 1) / PageSize(shape));
+// There are always at least min_pages screens to scroll through; more appear as games are added.
+[[nodiscard]] constexpr int PageCount(int items, Shape shape, int min_pages = 2) {
+    return std::max(min_pages, (items + PageSize(shape) - 1) / PageSize(shape));
 }
 
 enum class Move { Left, Right, Up, Down };
 
+// Where the focus goes when it leaves the tiles of the current page.
+enum class Exit { None, LeftArrow, RightArrow, Top, Bar };
+
 struct Cursor {
-    int index;       // Absolute tile index, or -1 when focus left the grid.
-    bool to_bar;     // Moved down out of the last row: focus goes to the bottom bar.
+    int index; // Absolute tile index; unchanged when the focus leaves the grid.
+    Exit exit;
 };
 
-// Moves the selection one step. Left and right wrap onto the previous and next page; down from the
-// bottom row (or past the last tile) leaves the grid for the bar; up from the top row stays.
+// Moves the selection one step within its page. Off the left or right edge it reaches the page
+// arrows, above the top row the header, below the bottom row (or with no tile below) the bar.
 [[nodiscard]] constexpr Cursor Step(int index, int items, Shape shape, Move move) {
     if (items <= 0) {
-        return {-1, move == Move::Down};
+        switch (move) {
+        case Move::Left:
+            return {-1, Exit::LeftArrow};
+        case Move::Right:
+            return {-1, Exit::RightArrow};
+        case Move::Up:
+            return {-1, Exit::Top};
+        case Move::Down:
+            return {-1, Exit::Bar};
+        }
     }
     index = std::clamp(index, 0, items - 1);
     const int page_size = PageSize(shape);
@@ -52,37 +65,30 @@ struct Cursor {
     const int row = slot / shape.columns;
     switch (move) {
     case Move::Left:
-        if (col > 0) {
-            return {index - 1, false};
-        }
-        if (page > 0) {
-            // Last column of the same row on the previous page.
-            return {(page - 1) * page_size + row * shape.columns + shape.columns - 1, false};
-        }
-        return {index, false};
-    case Move::Right: {
-        if (col < shape.columns - 1 && index + 1 < items) {
-            return {index + 1, false};
-        }
-        const int next = (page + 1) * page_size + row * shape.columns;
-        if (next < items) {
-            return {next, false};
-        }
-        if ((page + 1) * page_size < items) {
-            return {items - 1, false};
-        }
-        return {index, false};
-    }
+        return col > 0 ? Cursor{index - 1, Exit::None} : Cursor{index, Exit::LeftArrow};
+    case Move::Right:
+        return col < shape.columns - 1 && index + 1 < items ? Cursor{index + 1, Exit::None}
+                                                             : Cursor{index, Exit::RightArrow};
     case Move::Up:
-        return {row > 0 ? index - shape.columns : index, false};
+        return row > 0 ? Cursor{index - shape.columns, Exit::None} : Cursor{index, Exit::Top};
     case Move::Down:
         if (row < shape.rows - 1 && index + shape.columns < items &&
             (index + shape.columns) / page_size == page) {
-            return {index + shape.columns, false};
+            return {index + shape.columns, Exit::None};
         }
-        return {index, true};
+        return {index, Exit::Bar};
     }
-    return {index, false};
+    return {index, Exit::None};
+}
+
+// The tile to focus when the focus comes back into a page: the same slot if the page has it,
+// otherwise its last tile; -1 for an empty page.
+[[nodiscard]] constexpr int EnterPage(int page, int slot, int items, Shape shape) {
+    const int first = page * PageSize(shape);
+    if (first >= items) {
+        return -1;
+    }
+    return std::min(first + std::clamp(slot, 0, PageSize(shape) - 1), items - 1);
 }
 
 } // namespace Channel::Grid

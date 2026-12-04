@@ -275,6 +275,7 @@ add_executable(lichii
     channel/players.h
     channel/game_state.h
     channel/grid_math.h
+    channel/order.h
     channel/home.cpp channel/home.h
     channel/host_checks.cpp channel/host_checks.h
     channel/launcher_style.h

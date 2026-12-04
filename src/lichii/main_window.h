@@ -459,6 +459,9 @@ private slots:
     void ApplyLauncherStyle(Settings::LauncherStyle style);
     void SetHomeInlineEmulation(bool running);
     void ShowLauncherStyleChooser(bool startup);
+    // F11 and Esc on the home screens, while no game runs.
+    bool HomeLooksFullscreen() const;
+    void SetHomeFullscreen(bool fullscreen);
     // Tells the pointer layer whether a game runs; pointers never read input during play.
     void UpdatePointerState();
     // Channel's "Game paused" overlay, suspended game and logo button.
@@ -470,6 +473,7 @@ private slots:
     void ResumeSuspended();
     void CloseChannelGame();
     void LaunchFromChannel(const QString& path, u64 program_id);
+    void OpenChannelDiscord();
     void ResumeWhenButtonsReleased();
     void ShowGuideButtonTip();
     void SetChannelGameState(int state);
@@ -628,6 +632,7 @@ private:
     QStackedWidget* home_stack = nullptr;
     QWidget* basic_page = nullptr;
     Channel::Home* channel_home = nullptr;
+    bool open_controls_next = false; // The next settings dialog opens on Controls.
     Channel::PointerLayer* pointer_layer = nullptr;
     QPointer<Channel::StyleChooser> style_chooser;
     bool game_suspended = false;
@@ -644,6 +649,7 @@ private:
     bool audio_muted_before_suspend = false;
     Settings::LauncherStyle active_launcher_style{Settings::LauncherStyle::Spotlight};
     bool home_library_available = false;
+    QByteArray home_geometry;
     Spotlight::RunningTitleBar* running_title_bar = nullptr;
     LoadingScreen* loading_screen = nullptr;
     QTimer shutdown_timer;

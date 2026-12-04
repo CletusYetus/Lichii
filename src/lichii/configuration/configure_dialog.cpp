@@ -832,6 +832,12 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 
 ConfigureDialog::~ConfigureDialog() = default;
 
+void ConfigureDialog::OpenControls() {
+    if (controls_category >= 0) {
+        settings_page->SetCategory(controls_category);
+    }
+}
+
 void ConfigureDialog::ApplyConfiguration() {
     general_tab->ApplyConfiguration();
     ui_tab->ApplyConfiguration();
@@ -840,6 +846,9 @@ void ConfigureDialog::ApplyConfiguration() {
     }
     if (pause_menu_chord != nullptr) {
         UISettings::values.pause_menu_chord = pause_menu_chord->isChecked();
+    }
+    if (channel_auto_order != nullptr) {
+        UISettings::values.channel_auto_order = channel_auto_order->isChecked();
     }
     if (background_tone != nullptr) {
         UISettings::values.background_tone = Spotlight::BackgroundTone();
@@ -973,6 +982,7 @@ void ConfigureDialog::BuildSettings() {
     const int controls = settings_page->AddCategory(
         tr("Controls"), tr("One controller per player; hotkeys work with keyboard and pad"),
         QStringLiteral("game-controller"), Tints::Lavender());
+    controls_category = controls;
     const int system_page =
         settings_page->AddCategory(tr("System"), tr("The console your games think they run on"),
                                    QStringLiteral("cpu"), Color::Accent());
@@ -2040,6 +2050,16 @@ void ConfigureDialog::BuildGeneral(int general, int library, int controls) {
                             "when another program takes the controller's logo button"),
                          QStringLiteral("game-controller"), Color::Accent(),
                          SettingsPage::BindToggle(pause_menu_chord));
+
+    // Channel orders its tiles by when each game was last played, unless this is off.
+    channel_auto_order = new QCheckBox(this);
+    channel_auto_order->hide();
+    channel_auto_order->setChecked(UISettings::values.channel_auto_order.GetValue());
+    SettingsPage::AddRow(look_rows, tr("Order by last played"),
+                         tr("Channel: the most recently played games come first. Off orders them "
+                            "by name; the game being played always comes first"),
+                         QStringLiteral("clock"), Color::Accent(),
+                         SettingsPage::BindToggle(channel_auto_order));
 
     // The slider shows brightness, so Light runs it the other way round from the stored tone.
     const int tone_sign = Spotlight::IsLight() ? -1 : 1;

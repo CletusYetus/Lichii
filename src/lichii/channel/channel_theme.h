@@ -40,6 +40,8 @@ inline QColor Glass() { return Light() ? QColor(255, 255, 255, 235) : QColor(0x2
 inline QColor GlassEdge() { return Light() ? QColor(0xc4, 0xcb, 0xd6) : QColor(255, 255, 255, 46); }
 inline QColor Placeholder() { return Light() ? QColor(255, 255, 255, 120) : QColor(255, 255, 255, 14); }
 inline QColor Highlight() { return QColor(0x4a, 0xb8, 0xff); }
+// What the d-pad, stick or keyboard has selected: always red, player 1's colour.
+inline QColor Focus() { return PlayerColor(0); }
 
 // The soft backdrop behind every Channel page: a vertical wash with faint horizontal lines.
 inline void PaintBackdrop(QPainter& painter, const QRectF& area) {

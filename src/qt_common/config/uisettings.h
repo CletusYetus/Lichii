@@ -125,6 +125,12 @@ struct Values {
     Setting<bool> pause_menu_chord{linkage, true, "pause_menu_chord", Category::Ui};
     // Channel: the tip about Steam and Game Bar taking the logo button was shown.
     Setting<bool> guide_button_tip_shown{linkage, false, "guide_button_tip_shown", Category::Ui};
+    // Channel: games ordered by when they were last played; off orders them by name. The game in
+    // play always comes first either way.
+    Setting<bool> channel_auto_order{linkage, true, "channel_auto_order", Category::Ui};
+    // Channel: the invite link the header's Discord button opens; asked for on first use.
+    Setting<std::string> channel_discord_url{linkage, std::string{}, "channel_discord_url",
+                                             Category::Ui};
     Setting<bool> show_low_ram_warning{linkage, true, "show_low_ram_warning", Category::Ui};
     Setting<bool> pause_when_in_background{linkage,
                                            false,

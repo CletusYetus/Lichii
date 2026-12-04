@@ -617,6 +617,7 @@ add_executable(channel_tests
     channel/game_state.cpp
     channel/grid_math.cpp
     channel/launcher_style.cpp
+    channel/order.cpp
     channel/players.cpp
     channel/pointer_math.cpp
 )

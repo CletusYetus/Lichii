@@ -1944,6 +1944,8 @@ void MainWindow::InitializeHotkeys() {
         if (emulation_running && ui->action_Fullscreen->isChecked()) {
             ui->action_Fullscreen->setChecked(false);
             ToggleFullscreen();
+        } else if (!emulation_running && HomeLooksFullscreen()) {
+            SetHomeFullscreen(false);
         }
     });
     connect_shortcut(QStringLiteral("Change Adapting Filter"), &MainWindow::OnToggleAdaptingFilter);
@@ -2776,6 +2778,9 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
         return false;
     }
     current_game_path = filename;
+    if (channel_home) {
+        channel_home->SetCurrentGame(current_game_path);
+    }
 
     return true;
 }
@@ -4868,8 +4873,45 @@ void MainWindow::OnOpenUserHandbook() {
     OpenURL(QUrl(QStringLiteral("https://git.eden-emu.dev/eden-emu/eden/src/branch/master/docs/user/README.md")));
 }
 
+bool MainWindow::HomeLooksFullscreen() const {
+    if (isFullScreen()) {
+        return true;
+    }
+    // A saved geometry can cover the whole screen without the fullscreen state.
+    const QScreen* current = screen();
+    return current && !isMaximized() && geometry().contains(current->geometry());
+}
+
+void MainWindow::SetHomeFullscreen(bool fullscreen) {
+    if (fullscreen) {
+        if (!isFullScreen()) {
+            home_geometry = saveGeometry();
+            showFullScreen();
+        }
+    } else {
+        showNormal();
+        if (!home_geometry.isEmpty()) {
+            restoreGeometry(home_geometry);
+        }
+        // Leaving a window that still covers the screen would look like nothing happened.
+        if (HomeLooksFullscreen()) {
+            if (const QScreen* current = screen()) {
+                const QRect area = current->availableGeometry();
+                const QSize size(area.width() * 4 / 5, area.height() * 4 / 5);
+                setGeometry(QRect(area.center() - QPoint(size.width() / 2, size.height() / 2),
+                                  size));
+            }
+        }
+    }
+    const QSignalBlocker blocker(ui->action_Fullscreen);
+    ui->action_Fullscreen->setChecked(fullscreen);
+    UISettings::values.fullscreen = fullscreen;
+}
+
 void MainWindow::ToggleFullscreen() {
     if (!emulation_running) {
+        // On the home screens F11 switches the main window itself in and out of fullscreen.
+        SetHomeFullscreen(!HomeLooksFullscreen());
         return;
     }
     if (ui->action_Fullscreen->isChecked()) {
@@ -5160,8 +5202,14 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
                         [this] { config->SaveAllValues(); });
                 connect(channel_home, &Channel::Home::AddFolderRequested, this,
                         &MainWindow::OnGameListAddDirectory);
-                connect(channel_home, &Channel::Home::InterfaceRequested, this,
-                        [this] { ShowLauncherStyleChooser(false); });
+                connect(channel_home, &Channel::Home::MultiplayerRequested, this,
+                        [this] { channel_home->ShowMultiplayer(ui->menu_Multiplayer); });
+                connect(channel_home, &Channel::Home::DiscordRequested, this,
+                        &MainWindow::OpenChannelDiscord);
+                connect(channel_home, &Channel::Home::ButtonMappingRequested, this, [this] {
+                    open_controls_next = true;
+                    OnConfigure();
+                });
                 home_stack->addWidget(channel_home);
             }
             launcher->AttachLibrary();
@@ -5245,6 +5293,7 @@ void MainWindow::SetChannelGameState(int state) {
         if (channel_home) {
             channel_home->SetSuspended({}, {});
             channel_home->SetControllersEditable(true);
+            channel_home->SetCurrentGame({});
         }
     }
 }
@@ -5441,6 +5490,26 @@ void MainWindow::CloseChannelGame() {
     } else {
         OnEmulationStopped();
     }
+}
+
+void MainWindow::OpenChannelDiscord() {
+    // Lichii has no server of its own: the button opens the invite saved here, asked for once.
+    QString url = QString::fromStdString(UISettings::values.channel_discord_url.GetValue());
+    if (url.isEmpty()) {
+        bool ok = false;
+        url = QInputDialog::getText(this, tr("Discord"),
+                                    tr("Paste the Discord invite link this button should open:"),
+                                    QLineEdit::Normal, QStringLiteral("https://discord.gg/"), &ok)
+                  .trimmed();
+        const QUrl parsed(url, QUrl::StrictMode);
+        if (!ok || !parsed.isValid() || parsed.scheme() != QStringLiteral("https") ||
+            parsed.host().isEmpty() || url == QStringLiteral("https://discord.gg/")) {
+            return;
+        }
+        UISettings::values.channel_discord_url = url.toStdString();
+        config->SaveAllValues();
+    }
+    QDesktopServices::openUrl(QUrl(url));
 }
 
 void MainWindow::LaunchFromChannel(const QString& path, u64 program_id) {
@@ -5642,6 +5711,9 @@ void MainWindow::OnConfigure() {
         return Spotlight::BackgroundTone() != themed_tone;
     };
 
+    if (std::exchange(open_controls_next, false)) {
+        configure_dialog.OpenControls();
+    }
     const auto result = configure_dialog.exec();
     if (result != QDialog::Accepted && !UISettings::values.configuration_applied &&
         !UISettings::values.reset_to_defaults) {
@@ -5693,6 +5765,9 @@ void MainWindow::OnConfigure() {
 
     if (UISettings::values.launcher_style.GetValue() != active_launcher_style) {
         ApplyLauncherStyle(UISettings::values.launcher_style.GetValue());
+    }
+    if (channel_home) {
+        channel_home->Refresh();
     }
 
     const bool background_tone_restored = restore_background_tone();

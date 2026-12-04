@@ -90,6 +90,9 @@ public:
     /// Drop the controller edits that were not applied; the Controls tab changes them live.
     void RestoreInputConfiguration();
 
+    /// Opens on the Controls page, where each player's buttons are mapped.
+    void OpenControls();
+
     /// A new interface language was applied: the dialog closed to be opened again translated.
     bool ReopenRequested() const {
         return reopen_requested;
@@ -211,6 +214,8 @@ private:
     QSlider* background_tone = nullptr;
     std::optional<Settings::LauncherStyle> pending_launcher_style;
     QCheckBox* pause_menu_chord = nullptr;
+    int controls_category = -1;
+    QCheckBox* channel_auto_order = nullptr;
     QVector<UISettings::GameDir> game_dirs;
     QVBoxLayout* folders_layout = nullptr;
     QLabel* folder_summary = nullptr;

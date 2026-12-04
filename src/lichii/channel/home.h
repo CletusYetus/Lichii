@@ -5,7 +5,10 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
+#include <QElapsedTimer>
+#include <QHash>
 #include <QImage>
 #include <QList>
 #include <QPixmap>
@@ -19,6 +22,7 @@
 
 class ControllerNavigation;
 class GameList;
+class QMenu;
 
 namespace Core::HID {
 class HIDCore;
@@ -31,6 +35,7 @@ namespace Channel {
 
 class Banner;
 class ControllersPage;
+class MultiplayerPanel;
 
 // One game as the Channel home shows it, copied from the game list model.
 struct Tile {
@@ -40,7 +45,18 @@ struct Tile {
     QPixmap icon;
 };
 
-// The Channel home screen: a paged grid of game tiles with a bar of options below.
+// A rare, short TV-style effect on one tile. Every tile keeps its own schedule so they never sync.
+struct TileEffect {
+    enum class Kind { None, Wobble, Glitch, Static, Roll };
+    Kind kind = Kind::None;
+    qint64 start = 0;
+    qint64 duration = 0;
+    qint64 next = 0;       // When the next effect starts.
+    double liveliness = 1; // Some tiles move more often than others.
+};
+
+// The Channel home screen: a header with the Lichii name and a Discord button, a paged grid of
+// game tiles with arrows to scroll, and a bar of options below.
 class Home final : public QWidget {
     Q_OBJECT
 
@@ -52,6 +68,10 @@ public:
     // Controller buttons drive the page only while this returns true (no game in front).
     void SetInputAllowed(std::function<bool()> allowed);
 
+    // The game being played or suspended: always the first tile.
+    void SetCurrentGame(const QString& path);
+    // Orders the tiles again, for example after the order setting changed.
+    void Refresh();
     // The suspended game, shown with a badge and its paused frame; empty path for none.
     void SetSuspended(const QString& path, const QImage& frame);
     const QString& SuspendedPath() const {
@@ -62,18 +82,12 @@ public:
     void ShowBanner(const QString& path);
     void CloseBanner();
     void ShowControllers();
+    void ShowMultiplayer(QMenu* menu);
     // Whether players may be rearranged now (no game running or suspended).
     void SetControllersEditable(bool editable);
 
-    // Where each pointer may land, in this widget's coordinates; used by the pointer layer.
-    int TileAt(QPoint position) const;
-    int BarButtonAt(QPoint position) const;
-    // Hover from a pointer, and a press of A on what it hovers.
-    void PointerHover(int player, QPoint position);
-    void PointerPress(int player, QPoint position);
-    void PageBy(int delta);
-
-    enum class BarButton { Settings, Controllers, AddFolder, Interface, Count };
+    enum class BarButton { Settings, Controllers, AddFolder, Multiplayer, Count };
+    enum class Zone { Top, Grid, LeftArrow, RightArrow, Bar };
 
 signals:
     void LaunchRequested(const QString& path, u64 program_id);
@@ -81,11 +95,14 @@ signals:
     void CloseSuspendedRequested();
     void PerGameSettingsRequested(u64 program_id, const std::string& path);
     void SettingsRequested();
+    void ButtonMappingRequested();
     void ControllersChanged();
     void AddFolderRequested();
-    void InterfaceRequested();
+    void MultiplayerRequested();
+    void DiscordRequested();
 
 protected:
+    bool event(QEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void leaveEvent(QEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -103,12 +120,23 @@ private:
     QRectF BarArea() const;
     QRectF TileRect(int slot) const;
     QRectF BarButtonRect(int button) const;
-    int Page() const;
+    QRectF ArrowRect(bool left) const;
+    QRectF DiscordRect() const;
+    int PageCount() const;
+    int TileAt(QPoint position) const;
+    int BarButtonAt(QPoint position) const;
     void Select(int index);
+    void SetZone(Zone zone);
+    void PageBy(int delta);
     void Activate();
     void ActivateBar(int button);
     void OpenBanner(int index);
     QString BarLabel(int button) const;
+    QColor FocusColor() const;
+    bool HasOverlay() const;
+    void TickEffects();
+    void ForwardToDialog(Qt::Key key);
+    void ScheduleEffect(TileEffect& effect, qint64 now);
 
     GameList* games;
     const PlayTime::PlayTimeManager& playtime;
@@ -117,21 +145,28 @@ private:
     QList<Tile> tiles;
     QTimer rebuild_timer;
     QTimer clock_timer;
-    int selected = 0;
+    Zone zone = Zone::Grid;
+    int selected = 0;        // Tile with the focus while zone is Grid.
     int page = 0;
-    int bar_selected = -1;   // >= 0 while focus is on the bottom bar.
-    int hovered = -1;
-    int bar_hovered = -1;
-    int focus_player = -1;   // Player whose pointer moved the focus last; -1 for keys.
-    QVariantAnimation grow;  // Scale of the hovered tile.
+    int bar_selected = 0;
+    int focus_player = -1;   // Pointer that moved the focus last; -1 for keys and controller.
+    QVariantAnimation grow;  // Scale of the focused tile.
     QVariantAnimation slide; // Page change offset.
     int slide_from = 0;
+    QString current_path;
     QString suspended_path;
     QImage suspended_frame;
     QPointer<Banner> banner;
     QPointer<ControllersPage> controllers;
+    QPointer<MultiplayerPanel> multiplayer;
     Core::HID::HIDCore& hid_core;
     bool controllers_editable = true;
+
+    // TV effects, keyed by game path so a tile keeps its rhythm across pages and reorders.
+    QHash<QString, TileEffect> effects;
+    QTimer effect_timer;
+    QElapsedTimer effect_clock;
+    bool was_animating = false;
 };
 
 // The full-page preview of one game: art, title, playtime and Play / Settings / Back.
@@ -143,8 +178,6 @@ public:
            QWidget* parent);
 
     int ButtonAt(QPoint position) const;
-    void PointerHover(QPoint position);
-    void PointerPress(QPoint position);
 
 signals:
     void PlayRequested();
@@ -154,6 +187,7 @@ signals:
     void BackRequested();
 
 protected:
+    bool event(QEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
@@ -170,8 +204,38 @@ private:
     QImage frame;
     QString playtime_text;
     int selected = 0;
+    int focus_player = -1;
     QVariantAnimation intro;
     QVariantAnimation drift;
+};
+
+// Multiplayer options in a panel in the middle of the Channel home: the same actions as the
+// Multiplayer menu (browse rooms, create, join directly, leave, show the room).
+class MultiplayerPanel final : public QWidget {
+    Q_OBJECT
+
+public:
+    MultiplayerPanel(QMenu* menu, QWidget* parent);
+
+signals:
+    void Closed();
+
+protected:
+    bool event(QEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
+
+private:
+    QRectF PanelRect() const;
+    QRectF RowRect(int index) const;
+    int RowAt(QPoint position) const;
+    void Trigger(int index);
+
+    QList<QAction*> actions;
+    int selected = 0;
+    int focus_player = -1;
 };
 
 } // namespace Channel

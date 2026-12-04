@@ -4,13 +4,20 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <vector>
 
+#include <QAction>
+#include <QApplication>
 #include <QDateTime>
+#include <QDir>
+#include <QIcon>
 #include <QKeyEvent>
 #include <QLocale>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QRandomGenerator>
 #include <QSet>
 #include <QStandardItemModel>
 #include <QWheelEvent>
@@ -19,18 +26,22 @@
 #include "lichii/channel/channel_theme.h"
 #include "lichii/channel/controllers_page.h"
 #include "lichii/channel/home.h"
+#include "lichii/channel/order.h"
 #include "lichii/game/game_list.h"
 #include "lichii/spotlight/hero_art.h"
 #include "lichii/spotlight/theme.h"
 #include "lichii/util/controller_navigation.h"
+#include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/game_list_p.h"
 
 namespace Channel {
 
 namespace {
 
+constexpr int HeaderHeight = 76;
 constexpr int BarHeight = 112;
 constexpr int Gap = 24;
+constexpr int ArrowSize = 56;
 
 QPixmap DecorationOf(const QStandardItem* item) {
     const QVariant data = item->data(Qt::DecorationRole);
@@ -64,13 +75,18 @@ void CollectGames(const QStandardItem* parent, QList<Tile>& out, QSet<QString>& 
     }
 }
 
+// Paths compare the same however their separators and letter case were written.
+QString PathKey(const QString& path) {
+    return QDir::cleanPath(QDir::fromNativeSeparators(path)).toCaseFolded();
+}
+
 // Draws a game's picture into rect: its wide art when known, else its icon on a tinted panel.
 void PaintTileArt(QPainter& p, const QRectF& rect, const Tile& tile, qreal radius,
                   const QImage& override_frame = {}) {
     p.save();
     QPainterPath clip;
     clip.addRoundedRect(rect, radius, radius);
-    p.setClipPath(clip);
+    p.setClipPath(clip, Qt::IntersectClip);
     const QImage art = override_frame.isNull() ? Spotlight::HeroArt::Instance().Image(tile.program_id)
                                                : override_frame;
     if (!art.isNull()) {
@@ -98,6 +114,117 @@ void PaintTileArt(QPainter& p, const QRectF& rect, const Tile& tile, qreal radiu
         }
     }
     p.restore();
+}
+
+// Draws the art of a tile with its TV effect at progress t (0..1) applied.
+void PaintArtWithEffect(QPainter& p, const QRectF& rect, const Tile& tile, qreal radius,
+                        const QImage& frame, TileEffect::Kind kind, qreal t, qreal dpr) {
+    if (kind == TileEffect::Kind::None || rect.width() < 4 || rect.height() < 4) {
+        PaintTileArt(p, rect, tile, radius, frame);
+        return;
+    }
+    // Strength rises and falls over the effect so it never snaps in or out.
+    const qreal strength = std::sin(t * std::numbers::pi);
+    QImage buffer((rect.size() * dpr).toSize(), QImage::Format_ARGB32_Premultiplied);
+    buffer.setDevicePixelRatio(dpr);
+    buffer.fill(Qt::transparent);
+    {
+        QPainter b(&buffer);
+        b.setRenderHint(QPainter::Antialiasing);
+        PaintTileArt(b, QRectF(QPointF(0, 0), rect.size()), tile, 0, frame);
+    }
+    auto* random = QRandomGenerator::global();
+    p.save();
+    QPainterPath clip;
+    clip.addRoundedRect(rect, radius, radius);
+    p.setClipPath(clip, Qt::IntersectClip);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    const qreal w = rect.width();
+    const qreal h = rect.height();
+    switch (kind) {
+    case TileEffect::Kind::Wobble: {
+        // A small sideways shiver, like a set with a loose cable.
+        const qreal dx = std::sin(t * 7 * std::numbers::pi) * 3.5 * strength;
+        p.drawImage(rect.translated(dx, 0), buffer);
+        break;
+    }
+    case TileEffect::Kind::Glitch: {
+        // A few horizontal bands slip sideways, with a tinted ghost.
+        p.drawImage(rect, buffer);
+        const int bands = 2 + random->bounded(3);
+        for (int i = 0; i < bands; ++i) {
+            const qreal bh = h * (0.04 + random->bounded(0.12));
+            const qreal by = random->bounded(std::max(1.0, h - bh));
+            const qreal dx = (random->bounded(2) ? 1 : -1) * (4 + random->bounded(10.0)) * strength;
+            const QRectF source(0, by, w, bh);
+            p.drawImage(QRectF(rect.left() + dx, rect.top() + by, w, bh), buffer,
+                        QRectF(source.topLeft() * dpr, source.size() * dpr));
+        }
+        p.setOpacity(0.18 * strength);
+        p.setCompositionMode(QPainter::CompositionMode_Plus);
+        p.fillRect(rect.translated(3 * strength, 0), QColor(255, 0, 60));
+        p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        p.setOpacity(1.0);
+        break;
+    }
+    case TileEffect::Kind::Static: {
+        // A flicker of snow and scanlines over the picture.
+        p.drawImage(rect, buffer);
+        p.setPen(Qt::NoPen);
+        const int specks = static_cast<int>(w * h / 260);
+        for (int i = 0; i < specks; ++i) {
+            const int grey = random->bounded(256);
+            p.setBrush(QColor(grey, grey, grey, static_cast<int>(90 * strength)));
+            p.drawRect(QRectF(rect.left() + random->bounded(w), rect.top() + random->bounded(h),
+                              2, 2));
+        }
+        p.setPen(QPen(QColor(0, 0, 0, static_cast<int>(60 * strength)), 1));
+        for (qreal y = rect.top(); y < rect.bottom(); y += 3) {
+            p.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y));
+        }
+        break;
+    }
+    case TileEffect::Kind::Roll: {
+        // The picture rolls up once, the way an old set loses its vertical hold.
+        const qreal shift = std::fmod(t * h, h);
+        p.drawImage(rect.translated(0, -shift), buffer);
+        p.drawImage(rect.translated(0, h - shift), buffer);
+        p.fillRect(QRectF(rect.left(), rect.top() + h - shift - 3, w, 6), QColor(0, 0, 0, 120));
+        break;
+    }
+    case TileEffect::Kind::None:
+        break;
+    }
+    p.restore();
+}
+
+// An outline chat bubble, the glyph of the Discord button.
+void PaintBubble(QPainter& p, const QRectF& r, const QColor& color) {
+    p.save();
+    p.setPen(QPen(color, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setBrush(Qt::NoBrush);
+    const QRectF body(r.left(), r.top(), r.width(), r.height() * 0.78);
+    QPainterPath bubble;
+    bubble.addRoundedRect(body, body.height() * 0.4, body.height() * 0.4);
+    p.drawPath(bubble);
+    QPainterPath tail;
+    tail.moveTo(body.left() + body.width() * 0.28, body.bottom() - 1);
+    tail.lineTo(body.left() + body.width() * 0.18, r.bottom());
+    tail.lineTo(body.left() + body.width() * 0.46, body.bottom() - 1);
+    p.drawPath(tail);
+    const qreal dot = body.height() * 0.11;
+    p.setPen(Qt::NoPen);
+    p.setBrush(color);
+    for (int i = -1; i <= 1; ++i) {
+        p.drawEllipse(QPointF(body.center().x() + i * body.width() * 0.22, body.center().y()), dot,
+                      dot);
+    }
+    p.restore();
+}
+
+bool IsEscape(QEvent* event) {
+    return event->type() == QEvent::ShortcutOverride &&
+           static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape;
 }
 
 } // namespace
@@ -137,17 +264,68 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
     slide.setEasingCurve(QEasingCurve::OutCubic);
     connect(&slide, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
 
+    effect_clock.start();
+    connect(&effect_timer, &QTimer::timeout, this, &Home::TickEffects);
+    effect_timer.start(250);
+
     connect(navigation, &ControllerNavigation::TriggerKeyboardEvent, this, [this](Qt::Key key) {
-        if (!isVisible() || !isActiveWindow() || (input_allowed && !input_allowed())) {
+        if (!isVisible() || (input_allowed && !input_allowed())) {
             return;
         }
-        QWidget* target = controllers ? static_cast<QWidget*>(controllers.data())
-                          : banner    ? static_cast<QWidget*>(banner.data())
-                                      : this;
+        if (!isActiveWindow()) {
+            ForwardToDialog(key);
+            return;
+        }
+        QWidget* target = controllers   ? static_cast<QWidget*>(controllers.data())
+                          : multiplayer ? static_cast<QWidget*>(multiplayer.data())
+                          : banner      ? static_cast<QWidget*>(banner.data())
+                                        : this;
+        if (target == this) {
+            focus_player = -1;
+        }
         QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
         QCoreApplication::sendEvent(target, &press);
     });
     Rebuild();
+}
+
+void Home::ForwardToDialog(Qt::Key key) {
+    // A settings window opened from the Channel home: the controller moves through its options.
+    QWidget* modal = QApplication::activeModalWidget();
+    if (modal == nullptr || modal->parentWidget() == nullptr ||
+        modal->parentWidget()->window() != window()) {
+        return;
+    }
+    // A button being mapped listens to the controller itself.
+    if (QWidget::keyboardGrabber() != nullptr) {
+        return;
+    }
+    QWidget* focus = QApplication::focusWidget();
+    if (focus == nullptr || focus->window() != modal) {
+        focus = modal;
+    }
+    Qt::Key sent = key;
+    switch (key) {
+    case Qt::Key_Up:
+        sent = Qt::Key_Backtab;
+        break;
+    case Qt::Key_Down:
+        sent = Qt::Key_Tab;
+        break;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        sent = Qt::Key_Space;
+        break;
+    default:
+        break;
+    }
+    const Qt::KeyboardModifiers modifiers =
+        sent == Qt::Key_Backtab ? Qt::ShiftModifier : Qt::NoModifier;
+    const QString text = sent == Qt::Key_Space ? QStringLiteral(" ") : QString{};
+    QKeyEvent press(QEvent::KeyPress, sent, modifiers, text);
+    QCoreApplication::sendEvent(focus, &press);
+    QKeyEvent release(QEvent::KeyRelease, sent, modifiers, text);
+    QCoreApplication::sendEvent(focus, &release);
 }
 
 Home::~Home() {
@@ -162,13 +340,45 @@ void Home::ScheduleRebuild() {
     rebuild_timer.start();
 }
 
+void Home::Refresh() {
+    ScheduleRebuild();
+}
+
+void Home::SetCurrentGame(const QString& path) {
+    if (current_path == path) {
+        return;
+    }
+    current_path = path;
+    Rebuild();
+}
+
 void Home::Rebuild() {
-    QList<Tile> next;
+    QList<Tile> found;
     QSet<QString> seen;
-    CollectGames(games->GetModel()->invisibleRootItem(), next, seen);
-    std::stable_sort(next.begin(), next.end(), [](const Tile& a, const Tile& b) {
-        return QString::localeAwareCompare(a.title, b.title) < 0;
-    });
+    CollectGames(games->GetModel()->invisibleRootItem(), found, seen);
+
+    std::vector<QString> paths;
+    paths.reserve(static_cast<std::size_t>(found.size()));
+    for (const auto& tile : found) {
+        paths.push_back(PathKey(tile.path));
+    }
+    std::vector<QString> recent;
+    for (const auto& file : UISettings::values.recent_files) {
+        recent.push_back(PathKey(file));
+    }
+    const QString current = current_path.isEmpty() ? QString{} : PathKey(current_path);
+    const auto order = Order::Arrange(paths, recent, current,
+                                      UISettings::values.channel_auto_order.GetValue(),
+                                      [&](int a, int b) {
+                                          return QString::localeAwareCompare(found[a].title,
+                                                                             found[b].title) < 0;
+                                      });
+    QList<Tile> next;
+    next.reserve(found.size());
+    for (const int index : order) {
+        next.append(found[index]);
+    }
+
     const QString keep = selected >= 0 && selected < tiles.size() ? tiles[selected].path : QString{};
     tiles = std::move(next);
     selected = 0;
@@ -178,7 +388,13 @@ void Home::Rebuild() {
             break;
         }
     }
-    page = std::clamp(page, 0, Grid::PageCount(static_cast<int>(tiles.size()), Shape()) - 1);
+    page = std::clamp(page, 0, PageCount() - 1);
+    if (zone == Zone::Grid && !tiles.isEmpty() && selected / Grid::PageSize(Shape()) != page) {
+        const int entry = Grid::EnterPage(page, 0, static_cast<int>(tiles.size()), Shape());
+        if (entry >= 0) {
+            selected = entry;
+        }
+    }
     for (const auto& tile : tiles) {
         if (tile.program_id != 0) {
             Spotlight::HeroArt::Instance().Request(tile.program_id, tile.title);
@@ -199,9 +415,14 @@ Grid::Shape Home::Shape() const {
                           Gap);
 }
 
+int Home::PageCount() const {
+    return Grid::PageCount(static_cast<int>(tiles.size()), Shape());
+}
+
 QRectF Home::GridArea() const {
-    const qreal margin_x = std::max(40.0, width() * 0.06);
-    return QRectF(margin_x, 64, width() - 2 * margin_x, height() - BarHeight - 64 - 40);
+    const qreal margin_x = std::max(40.0 + ArrowSize, width() * 0.08);
+    return QRectF(margin_x, HeaderHeight, width() - 2 * margin_x,
+                  height() - BarHeight - HeaderHeight - 44);
 }
 
 QRectF Home::BarArea() const {
@@ -221,6 +442,19 @@ QRectF Home::TileRect(int slot) const {
     return QRectF(area.left() + col * (tile_w + Gap), top + row * (tile_h + Gap), tile_w, tile_h);
 }
 
+QRectF Home::ArrowRect(bool left) const {
+    const QRectF area = GridArea();
+    const qreal cx = left ? area.left() / 2 : (width() + area.right()) / 2;
+    return QRectF(cx - ArrowSize / 2.0, area.center().y() - ArrowSize / 2.0, ArrowSize, ArrowSize);
+}
+
+QRectF Home::DiscordRect() const {
+    const qreal margin = std::max(32.0, width() * 0.04);
+    const qreal w = 150;
+    const qreal h = 44;
+    return QRectF(width() - margin - w, (HeaderHeight - h) / 2 + 4, w, h);
+}
+
 QRectF Home::BarButtonRect(int button) const {
     const QRectF bar = BarArea();
     const qreal h = 64;
@@ -235,7 +469,7 @@ QRectF Home::BarButtonRect(int button) const {
         return QRectF(margin + w + 16, y, w, h);
     case BarButton::AddFolder:
         return QRectF(width() - margin - 2 * w - 16, y, w, h);
-    case BarButton::Interface:
+    case BarButton::Multiplayer:
         return QRectF(width() - margin - w, y, w, h);
     case BarButton::Count:
         break;
@@ -251,16 +485,20 @@ QString Home::BarLabel(int button) const {
         return tr("Controllers");
     case BarButton::AddFolder:
         return tr("Add games");
-    case BarButton::Interface:
-        return tr("Interface");
+    case BarButton::Multiplayer:
+        return tr("Multiplayer");
     case BarButton::Count:
         break;
     }
     return {};
 }
 
-int Home::Page() const {
-    return page;
+QColor Home::FocusColor() const {
+    return focus_player >= 0 ? Theme::PlayerColor(focus_player) : Theme::Focus();
+}
+
+bool Home::HasOverlay() const {
+    return banner || controllers || multiplayer;
 }
 
 int Home::TileAt(QPoint position) const {
@@ -294,30 +532,62 @@ void Home::Select(int index) {
         page = new_page;
         slide.start();
     }
-    if (index != selected) {
+    if (index != selected || zone != Zone::Grid) {
         selected = index;
         grow.stop();
         grow.start();
     }
+    zone = Zone::Grid;
     update();
+}
+
+void Home::SetZone(Zone next) {
+    if (zone != next) {
+        zone = next;
+        update();
+    }
 }
 
 void Home::PageBy(int delta) {
     const auto shape = Shape();
-    const int pages = Grid::PageCount(static_cast<int>(tiles.size()), shape);
-    const int next = std::clamp(page + delta, 0, pages - 1);
+    const int next = std::clamp(page + delta, 0, PageCount() - 1);
     if (next == page) {
         return;
     }
-    const int slot = selected % Grid::PageSize(shape);
-    Select(std::min(next * Grid::PageSize(shape) + slot, static_cast<int>(tiles.size()) - 1));
+    slide_from = next > page ? 1 : -1;
+    page = next;
+    slide.start();
+    const int entry = Grid::EnterPage(page, selected % Grid::PageSize(shape),
+                                      static_cast<int>(tiles.size()), shape);
+    if (entry >= 0) {
+        selected = entry;
+    } else if (zone == Zone::Grid) {
+        // An empty screen: the focus waits on the arrow that leads back.
+        zone = delta > 0 ? Zone::LeftArrow : Zone::RightArrow;
+    }
+    update();
 }
 
 void Home::Activate() {
-    if (bar_selected >= 0) {
+    switch (zone) {
+    case Zone::Top:
+        emit DiscordRequested();
+        break;
+    case Zone::Grid:
+        if (selected >= 0 && selected < tiles.size() &&
+            selected / Grid::PageSize(Shape()) == page) {
+            OpenBanner(selected);
+        }
+        break;
+    case Zone::LeftArrow:
+        PageBy(-1);
+        break;
+    case Zone::RightArrow:
+        PageBy(1);
+        break;
+    case Zone::Bar:
         ActivateBar(bar_selected);
-    } else if (selected >= 0 && selected < tiles.size()) {
-        OpenBanner(selected);
+        break;
     }
 }
 
@@ -332,8 +602,8 @@ void Home::ActivateBar(int button) {
     case BarButton::AddFolder:
         emit AddFolderRequested();
         break;
-    case BarButton::Interface:
-        emit InterfaceRequested();
+    case BarButton::Multiplayer:
+        emit MultiplayerRequested();
         break;
     case BarButton::Count:
         break;
@@ -367,7 +637,8 @@ void Home::ShowControllers() {
     controllers->SetEditable(controllers_editable);
     controllers->setGeometry(rect());
     connect(controllers, &ControllersPage::Changed, this, &Home::ControllersChanged);
-    connect(controllers, &ControllersPage::InputSettingsRequested, this, &Home::SettingsRequested);
+    connect(controllers, &ControllersPage::InputSettingsRequested, this,
+            &Home::ButtonMappingRequested);
     connect(controllers, &ControllersPage::Closed, this, [this] {
         controllers->deleteLater();
         controllers = nullptr;
@@ -380,6 +651,23 @@ void Home::ShowControllers() {
     controllers->show();
     controllers->raise();
     controllers->setFocus(Qt::OtherFocusReason);
+}
+
+void Home::ShowMultiplayer(QMenu* menu) {
+    if (multiplayer || menu == nullptr) {
+        return;
+    }
+    multiplayer = new MultiplayerPanel(menu, this);
+    multiplayer->setGeometry(rect());
+    connect(multiplayer, &MultiplayerPanel::Closed, this, [this] {
+        multiplayer->deleteLater();
+        multiplayer = nullptr;
+        setFocus(Qt::OtherFocusReason);
+        update();
+    });
+    multiplayer->show();
+    multiplayer->raise();
+    multiplayer->setFocus(Qt::OtherFocusReason);
 }
 
 void Home::SetControllersEditable(bool editable) {
@@ -422,78 +710,146 @@ void Home::OpenBanner(int index) {
     banner->setFocus(Qt::OtherFocusReason);
 }
 
-void Home::PointerHover(int, QPoint position) {
-    if (banner) {
-        banner->PointerHover(banner->mapFrom(this, position));
-        return;
+bool Home::event(QEvent* event) {
+    // Escape belongs to the open banner or panel, not to leaving full screen.
+    if (IsEscape(event) && HasOverlay()) {
+        event->accept();
+        return true;
     }
-    const int tile = TileAt(position);
-    const int button = BarButtonAt(position);
-    if (tile >= 0) {
-        bar_selected = -1;
-        Select(tile);
-    } else if (button >= 0 && button != bar_selected) {
-        bar_selected = button;
-        update();
-    }
-}
-
-void Home::PointerPress(int player, QPoint position) {
-    if (banner) {
-        banner->PointerPress(banner->mapFrom(this, position));
-        return;
-    }
-    PointerHover(player, position);
-    if (TileAt(position) >= 0 || BarButtonAt(position) >= 0) {
-        Activate();
-    }
+    return QWidget::event(event);
 }
 
 void Home::keyPressEvent(QKeyEvent* event) {
-    if (event->key() != Qt::Key_Return && event->key() != Qt::Key_Enter) {
-        focus_player = -1;
-    }
     const auto shape = Shape();
     const int count = static_cast<int>(tiles.size());
-    const auto move = [&](Grid::Move m) {
-        const auto cursor = Grid::Step(selected, count, shape, m);
-        if (cursor.to_bar) {
-            bar_selected = 0;
-            update();
-        } else if (cursor.index >= 0) {
-            Select(cursor.index);
+    const int page_size = Grid::PageSize(shape);
+    const int slot = selected % page_size;
+    const int row = slot / shape.columns;
+    // The tile to land on when the focus comes back into the grid; -1 when the page is empty.
+    const auto enter = [&](int wanted_slot) {
+        if (selected / page_size == page && selected < count) {
+            return selected;
+        }
+        return Grid::EnterPage(page, wanted_slot, count, shape);
+    };
+    const auto enter_or = [&](int wanted_slot, Zone fallback) {
+        if (const int index = Grid::EnterPage(page, wanted_slot, count, shape); index >= 0) {
+            Select(index);
+        } else {
+            SetZone(fallback);
         }
     };
+    // The bar button under a horizontal position, for moving down from the grid.
+    const auto nearest_button = [&](qreal x) {
+        int best = 0;
+        qreal best_distance = 1e9;
+        for (int i = 0; i < static_cast<int>(BarButton::Count); ++i) {
+            const qreal d = std::abs(BarButtonRect(i).center().x() - x);
+            if (d < best_distance) {
+                best_distance = d;
+                best = i;
+            }
+        }
+        return best;
+    };
+    const auto leave_grid = [&](Grid::Exit exit) {
+        switch (exit) {
+        case Grid::Exit::None:
+            break;
+        case Grid::Exit::LeftArrow:
+            SetZone(Zone::LeftArrow);
+            break;
+        case Grid::Exit::RightArrow:
+            SetZone(Zone::RightArrow);
+            break;
+        case Grid::Exit::Top:
+            SetZone(Zone::Top);
+            break;
+        case Grid::Exit::Bar:
+            bar_selected = nearest_button(
+                selected / page_size == page ? TileRect(slot).center().x() : width() / 2.0);
+            SetZone(Zone::Bar);
+            break;
+        }
+    };
+
     switch (event->key()) {
     case Qt::Key_Left:
-        if (bar_selected >= 0) {
-            bar_selected = std::max(0, bar_selected - 1);
-            update();
-        } else {
-            move(Grid::Move::Left);
-        }
-        break;
     case Qt::Key_Right:
-        if (bar_selected >= 0) {
-            bar_selected = std::min(static_cast<int>(BarButton::Count) - 1, bar_selected + 1);
-            update();
-        } else {
-            move(Grid::Move::Right);
-        }
-        break;
     case Qt::Key_Up:
-        if (bar_selected >= 0) {
-            bar_selected = -1;
-            update();
-        } else {
-            move(Grid::Move::Up);
+    case Qt::Key_Down: {
+        const Grid::Move move = event->key() == Qt::Key_Left    ? Grid::Move::Left
+                                : event->key() == Qt::Key_Right ? Grid::Move::Right
+                                : event->key() == Qt::Key_Up    ? Grid::Move::Up
+                                                                : Grid::Move::Down;
+        switch (zone) {
+        case Zone::Grid: {
+            if (count == 0 || selected / page_size != page) {
+                leave_grid(Grid::Step(0, 0, shape, move).exit);
+                break;
+            }
+            const auto cursor = Grid::Step(selected, count, shape, move);
+            if (cursor.exit == Grid::Exit::None) {
+                Select(cursor.index);
+            } else {
+                leave_grid(cursor.exit);
+            }
+            break;
+        }
+        case Zone::LeftArrow:
+            if (move == Grid::Move::Left) {
+                PageBy(-1);
+            } else if (move == Grid::Move::Right) {
+                enter_or(row * shape.columns, Zone::RightArrow);
+            } else if (move == Grid::Move::Up) {
+                SetZone(Zone::Top);
+            } else {
+                bar_selected = 0;
+                SetZone(Zone::Bar);
+            }
+            break;
+        case Zone::RightArrow:
+            if (move == Grid::Move::Right) {
+                PageBy(1);
+            } else if (move == Grid::Move::Left) {
+                enter_or(row * shape.columns + shape.columns - 1, Zone::LeftArrow);
+            } else if (move == Grid::Move::Up) {
+                SetZone(Zone::Top);
+            } else {
+                bar_selected = static_cast<int>(BarButton::Count) - 1;
+                SetZone(Zone::Bar);
+            }
+            break;
+        case Zone::Top:
+            if (move == Grid::Move::Down) {
+                if (const int index = enter(shape.columns - 1); index >= 0) {
+                    Select(index);
+                } else {
+                    SetZone(Zone::RightArrow);
+                }
+            }
+            break;
+        case Zone::Bar:
+            if (move == Grid::Move::Left) {
+                bar_selected = std::max(0, bar_selected - 1);
+                update();
+            } else if (move == Grid::Move::Right) {
+                bar_selected = std::min(static_cast<int>(BarButton::Count) - 1, bar_selected + 1);
+                update();
+            } else if (move == Grid::Move::Up) {
+                const int last_row = (shape.rows - 1) * shape.columns;
+                if (const int index = enter(last_row); index >= 0) {
+                    Select(index);
+                } else {
+                    SetZone(bar_selected < static_cast<int>(BarButton::Count) / 2
+                                ? Zone::LeftArrow
+                                : Zone::RightArrow);
+                }
+            }
+            break;
         }
         break;
-    case Qt::Key_Down:
-        if (bar_selected < 0) {
-            move(Grid::Move::Down);
-        }
-        break;
+    }
     case Qt::Key_PageUp:
         PageBy(-1);
         break;
@@ -513,29 +869,31 @@ void Home::keyPressEvent(QKeyEvent* event) {
 }
 
 void Home::leaveEvent(QEvent*) {
-    hovered = -1;
-    bar_hovered = -1;
-    update();
+    setCursor(Qt::ArrowCursor);
 }
 
 void Home::mouseMoveEvent(QMouseEvent* event) {
     // The real mouse is player 1; the pointer layer marks its own events with the player.
     focus_player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
     const QPoint pos = event->position().toPoint();
-    const int tile = TileAt(pos);
-    const int button = BarButtonAt(pos);
-    if (tile != hovered || button != bar_hovered) {
-        hovered = tile;
-        bar_hovered = button;
-        if (tile >= 0) {
-            bar_selected = -1;
-            Select(tile);
-        } else if (button >= 0) {
-            bar_selected = button;
-        }
-        setCursor(tile >= 0 || button >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    bool over = true;
+    if (const int tile = TileAt(pos); tile >= 0) {
+        Select(tile);
+    } else if (const int button = BarButtonAt(pos); button >= 0) {
+        bar_selected = button;
+        SetZone(Zone::Bar);
         update();
+    } else if (ArrowRect(true).contains(pos)) {
+        SetZone(Zone::LeftArrow);
+    } else if (ArrowRect(false).contains(pos)) {
+        SetZone(Zone::RightArrow);
+    } else if (DiscordRect().contains(pos)) {
+        SetZone(Zone::Top);
+    } else {
+        over = false;
     }
+    setCursor(over ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    update();
 }
 
 void Home::mousePressEvent(QMouseEvent* event) {
@@ -544,23 +902,24 @@ void Home::mousePressEvent(QMouseEvent* event) {
     }
     const QPoint pos = event->position().toPoint();
     if (const int tile = TileAt(pos); tile >= 0) {
-        bar_selected = -1;
         Select(tile);
         OpenBanner(tile);
     } else if (const int button = BarButtonAt(pos); button >= 0) {
+        bar_selected = button;
+        SetZone(Zone::Bar);
         ActivateBar(button);
-    } else if (pos.y() < BarArea().top()) {
-        // Arrows at the sides of the grid.
-        if (pos.x() < GridArea().left()) {
-            PageBy(-1);
-        } else if (pos.x() > GridArea().right()) {
-            PageBy(1);
-        }
+    } else if (ArrowRect(true).adjusted(-20, -60, 20, 60).contains(pos)) {
+        PageBy(-1);
+    } else if (ArrowRect(false).adjusted(-20, -60, 20, 60).contains(pos)) {
+        PageBy(1);
+    } else if (DiscordRect().contains(pos)) {
+        emit DiscordRequested();
     }
 }
 
 void Home::wheelEvent(QWheelEvent* event) {
-    const int delta = event->angleDelta().y();
+    const int delta = event->angleDelta().y() != 0 ? event->angleDelta().y()
+                                                   : event->angleDelta().x();
     if (std::abs(delta) >= 60) {
         PageBy(delta > 0 ? -1 : 1);
     }
@@ -569,20 +928,82 @@ void Home::wheelEvent(QWheelEvent* event) {
 
 void Home::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
-    if (banner) {
-        banner->setGeometry(rect());
+    for (QWidget* overlay : {static_cast<QWidget*>(banner.data()),
+                             static_cast<QWidget*>(controllers.data()),
+                             static_cast<QWidget*>(multiplayer.data())}) {
+        if (overlay != nullptr) {
+            overlay->setGeometry(rect());
+        }
     }
-    if (controllers) {
-        controllers->setGeometry(rect());
-    }
-    page = std::clamp(page, 0, Grid::PageCount(static_cast<int>(tiles.size()), Shape()) - 1);
+    page = std::clamp(page, 0, PageCount() - 1);
 }
 
 void Home::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
-    if (!banner && !controllers) {
+    // The order follows the last played games, which change while the home is hidden.
+    ScheduleRebuild();
+    if (!HasOverlay()) {
         setFocus(Qt::OtherFocusReason);
     }
+}
+
+void Home::ScheduleEffect(TileEffect& effect, qint64 now) {
+    auto* random = QRandomGenerator::global();
+    // About every ten seconds on an average tile, sooner on lively ones, never on a beat.
+    const double spread = 0.6 + random->bounded(0.9);
+    effect.next = now + static_cast<qint64>(10000.0 * spread / effect.liveliness);
+}
+
+void Home::TickEffects() {
+    const qint64 now = effect_clock.elapsed();
+    bool any_active = false;
+    if (isVisible() && !HasOverlay() && slide.state() != QAbstractAnimation::Running) {
+        auto* random = QRandomGenerator::global();
+        const int page_size = Grid::PageSize(Shape());
+        const int first = page * page_size;
+        for (int i = first; i < std::min(first + page_size, static_cast<int>(tiles.size())); ++i) {
+            auto it = effects.find(tiles[i].path);
+            if (it == effects.end()) {
+                TileEffect effect;
+                // A steady character per game: some tiles stay calm, a few are restless.
+                effect.liveliness = 0.5 + (qHash(tiles[i].path) % 1000) / 1000.0 * 1.1;
+                effect.next = now + 1500 + random->bounded(11000);
+                it = effects.insert(tiles[i].path, effect);
+            }
+            TileEffect& effect = *it;
+            if (effect.kind != TileEffect::Kind::None && now >= effect.start + effect.duration) {
+                effect.kind = TileEffect::Kind::None;
+                ScheduleEffect(effect, now);
+            }
+            // The focused tile stays still so its art is easy to see.
+            const bool focused = zone == Zone::Grid && i == selected;
+            if (effect.kind == TileEffect::Kind::None && now >= effect.next) {
+                if (focused) {
+                    ScheduleEffect(effect, now);
+                } else {
+                    const int roll = random->bounded(100);
+                    // Calm tiles mostly shiver; restless ones also glitch and roll.
+                    const int calm = static_cast<int>(70 - effect.liveliness * 30);
+                    effect.kind = roll < calm            ? TileEffect::Kind::Wobble
+                                  : roll < calm + 15     ? TileEffect::Kind::Static
+                                  : roll < calm + 15 + 10 ? TileEffect::Kind::Roll
+                                                          : TileEffect::Kind::Glitch;
+                    effect.start = now;
+                    effect.duration = 300 + random->bounded(300);
+                }
+            }
+            any_active = any_active || effect.kind != TileEffect::Kind::None;
+        }
+    }
+    // Repaint smoothly only while something moves; otherwise just look in now and then.
+    const int interval = any_active ? 33 : 250;
+    if (effect_timer.interval() != interval) {
+        effect_timer.setInterval(interval);
+    }
+    if (any_active || was_animating) {
+        update();
+    }
+    was_animating = any_active;
 }
 
 void Home::paintEvent(QPaintEvent*) {
@@ -592,10 +1013,35 @@ void Home::paintEvent(QPaintEvent*) {
 
     const auto shape = Shape();
     const int page_size = Grid::PageSize(shape);
-    const int pages = Grid::PageCount(static_cast<int>(tiles.size()), shape);
+    const int pages = PageCount();
     const qreal offset = slide.state() == QAbstractAnimation::Running
                              ? slide.currentValue().toReal() * slide_from * width() * 0.25
                              : 0.0;
+    const QColor focus_color = FocusColor();
+    const qreal margin = std::max(32.0, width() * 0.04);
+    const qint64 now = effect_clock.elapsed();
+
+    // Header: the Lichii logo and name on the left, the Discord button on the right.
+    {
+        const QRectF logo(margin, (HeaderHeight - 26) / 2.0 + 4, 26, 26);
+        p.drawPixmap(logo.toRect(), QIcon(QStringLiteral(":/img/lichii.ico"))
+                                        .pixmap(QSize(26, 26), devicePixelRatioF()));
+        p.setPen(Theme::Ink());
+        p.setFont(Spotlight::DisplayFont(18));
+        p.drawText(QRectF(logo.right() + 10, logo.top() - 8, 200, 42),
+                   Qt::AlignLeft | Qt::AlignVCenter, tr("Lichii"));
+
+        const QRectF discord = DiscordRect();
+        const bool focus = zone == Zone::Top && !HasOverlay();
+        Theme::PaintGlass(p, discord, discord.height() / 2, Theme::Glass(),
+                          focus ? focus_color : Theme::GlassEdge(), focus ? 3.0 : 1.5);
+        const QRectF glyph(discord.left() + 18, discord.center().y() - 10, 24, 21);
+        PaintBubble(p, glyph, focus ? Theme::Ink() : Theme::InkSoft());
+        p.setPen(focus ? Theme::Ink() : Theme::InkSoft());
+        p.setFont(Spotlight::Font(15, 650));
+        p.drawText(discord.adjusted(50, 0, -12, 0), Qt::AlignLeft | Qt::AlignVCenter,
+                   tr("Discord"));
+    }
 
     // Tiles of the current page; empty slots are faint placeholders.
     p.save();
@@ -610,7 +1056,7 @@ void Home::paintEvent(QPaintEvent*) {
             continue;
         }
         const Tile& tile = tiles[index];
-        const bool focus = bar_selected < 0 && index == selected;
+        const bool focus = zone == Zone::Grid && index == selected;
         if (focus) {
             const qreal g = grow.state() == QAbstractAnimation::Running
                                 ? grow.currentValue().toReal()
@@ -620,15 +1066,29 @@ void Home::paintEvent(QPaintEvent*) {
                            r.height() * d / 2);
             selected_rect = r;
         }
+        TileEffect::Kind kind = TileEffect::Kind::None;
+        qreal progress = 0;
+        if (const auto it = effects.constFind(tile.path); it != effects.cend() && !focus &&
+                                                          it->kind != TileEffect::Kind::None &&
+                                                          it->duration > 0) {
+            kind = it->kind;
+            progress = std::clamp(static_cast<qreal>(now - it->start) / it->duration, 0.0, 1.0);
+        }
+        // A shivering tile also nudges its frame a little.
+        QRectF frame_rect = r;
+        if (kind == TileEffect::Kind::Wobble) {
+            frame_rect.translate(std::sin(progress * 5 * std::numbers::pi) * 1.5 *
+                                     std::sin(progress * std::numbers::pi),
+                                 0);
+        }
         const bool suspended = !suspended_path.isEmpty() && tile.path == suspended_path;
-        const QColor focus_color =
-            focus_player >= 0 ? Theme::PlayerColor(focus_player) : Theme::Highlight();
         const QColor edge = focus       ? focus_color
-                            : suspended ? Theme::PlayerColor(0)
+                            : suspended ? Theme::PlayerColor(0).darker(130)
                                         : Theme::GlassEdge();
-        Theme::PaintGlass(p, r, 18, Theme::Glass(), edge, focus || suspended ? 3.0 : 1.5);
-        PaintTileArt(p, r.adjusted(7, 7, -7, -7), tile, 13,
-                     suspended ? suspended_frame : QImage{});
+        Theme::PaintGlass(p, frame_rect, 18, Theme::Glass(), edge, focus ? 4.0 : suspended ? 2.5 : 1.5);
+        PaintArtWithEffect(p, frame_rect.adjusted(7, 7, -7, -7), tile, 13,
+                           suspended ? suspended_frame : QImage{}, kind, progress,
+                           devicePixelRatioF());
         if (suspended) {
             const QString badge = tr("Suspended");
             p.setFont(Spotlight::Font(12, 700));
@@ -649,16 +1109,13 @@ void Home::paintEvent(QPaintEvent*) {
         const qreal w = p.fontMetrics().horizontalAdvance(name) + 28;
         QRectF label(selected_rect.center().x() - w / 2, selected_rect.bottom() - 18, w, 34);
         label.moveLeft(std::clamp(label.left(), 8.0, width() - w - 8.0));
-        Theme::PaintGlass(p, label, 17, Theme::Glass(),
-                          focus_player >= 0 ? Theme::PlayerColor(focus_player)
-                                            : Theme::Highlight(),
-                          2);
+        Theme::PaintGlass(p, label, 17, Theme::Glass(), focus_color, 2);
         p.setPen(Theme::Ink());
         p.drawText(label, Qt::AlignCenter, name);
     }
     p.restore();
 
-    if (tiles.isEmpty()) {
+    if (tiles.isEmpty() && page == 0) {
         p.setPen(Theme::InkSoft());
         p.setFont(Spotlight::Font(18, 600));
         p.drawText(GridArea(), Qt::AlignCenter,
@@ -666,20 +1123,25 @@ void Home::paintEvent(QPaintEvent*) {
                                          : tr("No games yet. Choose \"Add games\" below."));
     }
 
-    // Page arrows and dots.
-    if (pages > 1) {
+    // Page dots and the two arrows, which the focus can rest on.
+    {
         p.setPen(Qt::NoPen);
         const QRectF area = GridArea();
         for (int i = 0; i < pages; ++i) {
             const qreal x = width() / 2.0 + (i - (pages - 1) / 2.0) * 18;
-            p.setBrush(i == page ? Theme::Highlight() : Theme::InkSoft());
-            p.drawEllipse(QPointF(x, area.bottom() + 22), i == page ? 5 : 3.5, i == page ? 5 : 3.5);
+            p.setBrush(i == page ? Theme::Ink() : Theme::InkSoft());
+            p.drawEllipse(QPointF(x, area.bottom() + 24), i == page ? 5 : 3.5, i == page ? 5 : 3.5);
         }
         const auto arrow = [&](bool left, bool enabled) {
-            const qreal cx = left ? area.left() / 2 : (width() + area.right()) / 2;
-            const qreal cy = area.center().y();
+            const QRectF r = ArrowRect(left);
+            const bool focus = zone == (left ? Zone::LeftArrow : Zone::RightArrow) && !HasOverlay();
+            Theme::PaintGlass(p, r, r.height() / 2,
+                              enabled || focus ? Theme::Glass() : Theme::Placeholder(),
+                              focus ? focus_color : Theme::GlassEdge(), focus ? 4.0 : 1.5);
+            const qreal cx = r.center().x() + (left ? -2 : 2);
+            const qreal cy = r.center().y();
+            const qreal s = 11;
             QPainterPath tri;
-            const qreal s = 14;
             if (left) {
                 tri.moveTo(cx + s / 2, cy - s);
                 tri.lineTo(cx - s / 2, cy);
@@ -689,10 +1151,11 @@ void Home::paintEvent(QPaintEvent*) {
                 tri.lineTo(cx + s / 2, cy);
                 tri.lineTo(cx - s / 2, cy + s);
             }
-            p.setPen(QPen(enabled ? Theme::Highlight() : Theme::Placeholder(), 4, Qt::SolidLine,
-                          Qt::RoundCap, Qt::RoundJoin));
+            p.setPen(QPen(enabled ? (focus ? focus_color : Theme::Ink()) : Theme::InkSoft(), 4,
+                          Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             p.setBrush(Qt::NoBrush);
             p.drawPath(tri);
+            p.setPen(Qt::NoPen);
         };
         arrow(true, page > 0);
         arrow(false, page < pages - 1);
@@ -713,23 +1176,21 @@ void Home::paintEvent(QPaintEvent*) {
     p.setPen(QPen(Theme::GlassEdge(), 1.5));
     p.drawPath(shelf);
 
-    const QDateTime now = QDateTime::currentDateTime();
+    const QDateTime clock = QDateTime::currentDateTime();
     p.setPen(Theme::Ink());
     p.setFont(Spotlight::Font(30, 700));
     p.drawText(QRectF(bar.center().x() - 160, bar.top() + 22, 320, 40), Qt::AlignCenter,
-               QLocale().toString(now.time(), QLocale::ShortFormat));
+               QLocale().toString(clock.time(), QLocale::ShortFormat));
     p.setPen(Theme::InkSoft());
     p.setFont(Spotlight::Font(14, 600));
     p.drawText(QRectF(bar.center().x() - 160, bar.top() + 62, 320, 24), Qt::AlignCenter,
-               QLocale().toString(now.date(), QStringLiteral("ddd d MMM")));
+               QLocale().toString(clock.date(), QStringLiteral("ddd d MMM")));
 
     for (int i = 0; i < static_cast<int>(BarButton::Count); ++i) {
         const QRectF r = BarButtonRect(i);
-        const bool focus = i == bar_selected;
-        const QColor bar_focus =
-            focus_player >= 0 ? Theme::PlayerColor(focus_player) : Theme::Highlight();
+        const bool focus = zone == Zone::Bar && i == bar_selected && !HasOverlay();
         Theme::PaintGlass(p, r, r.height() / 2, Theme::Glass(),
-                          focus ? bar_focus : Theme::GlassEdge(), focus ? 3.0 : 1.5);
+                          focus ? focus_color : Theme::GlassEdge(), focus ? 4.0 : 1.5);
         p.setPen(focus ? Theme::Ink() : Theme::InkSoft());
         p.setFont(Spotlight::Font(15, 650));
         p.drawText(r, Qt::AlignCenter, BarLabel(i));
@@ -788,19 +1249,6 @@ int Banner::ButtonAt(QPoint position) const {
     return -1;
 }
 
-void Banner::PointerHover(QPoint position) {
-    if (const int b = ButtonAt(position); b >= 0 && b != selected) {
-        selected = b;
-        update();
-    }
-}
-
-void Banner::PointerPress(QPoint position) {
-    if (const int b = ButtonAt(position); b >= 0) {
-        Press(b);
-    }
-}
-
 void Banner::Press(int index) {
     const auto buttons = Buttons();
     if (index < 0 || index >= buttons.size()) {
@@ -826,17 +1274,28 @@ void Banner::Press(int index) {
     }
 }
 
+bool Banner::event(QEvent* event) {
+    if (IsEscape(event)) {
+        event->accept();
+        return true;
+    }
+    return QWidget::event(event);
+}
+
 void Banner::keyPressEvent(QKeyEvent* event) {
     const int count = static_cast<int>(Buttons().size());
+    if (event->key() != Qt::Key_Return && event->key() != Qt::Key_Enter) {
+        focus_player = -1;
+    }
     switch (event->key()) {
     case Qt::Key_Left:
     case Qt::Key_Backtab:
-        selected = (selected + count - 1) % count;
+        selected = std::max(0, selected - 1);
         update();
         break;
     case Qt::Key_Right:
     case Qt::Key_Tab:
-        selected = (selected + 1) % count;
+        selected = std::min(count - 1, selected + 1);
         update();
         break;
     case Qt::Key_Return:
@@ -856,14 +1315,20 @@ void Banner::keyPressEvent(QKeyEvent* event) {
 }
 
 void Banner::mouseMoveEvent(QMouseEvent* event) {
+    focus_player = event->spontaneous() ? 0 : parentWidget()->property("channelPointerPlayer").toInt();
     const int b = ButtonAt(event->position().toPoint());
     setCursor(b >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
-    PointerHover(event->position().toPoint());
+    if (b >= 0 && b != selected) {
+        selected = b;
+    }
+    update();
 }
 
 void Banner::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
-        PointerPress(event->position().toPoint());
+        if (const int b = ButtonAt(event->position().toPoint()); b >= 0) {
+            Press(b);
+        }
     } else if (event->button() == Qt::RightButton || event->button() == Qt::BackButton) {
         emit BackRequested();
     }
@@ -875,6 +1340,8 @@ void Banner::paintEvent(QPaintEvent*) {
     Theme::PaintBackdrop(p, rect());
     const qreal t = intro.state() == QAbstractAnimation::Running ? intro.currentValue().toReal() : 1.0;
     const qreal d = drift.currentValue().toReal();
+    const QColor focus_color =
+        focus_player >= 0 ? Theme::PlayerColor(focus_player) : Theme::Focus();
 
     // The art panel: wide, rounded, sliding up into place, with a slow side-to-side drift.
     const qreal margin = std::max(40.0, width() * 0.07);
@@ -919,8 +1386,8 @@ void Banner::paintEvent(QPaintEvent*) {
             fill = Theme::Highlight();
             fill.setAlpha(focus ? 255 : 210);
         }
-        Theme::PaintGlass(p, r, r.height() / 2, fill, focus ? Theme::Ink() : Theme::GlassEdge(),
-                          focus ? 3.0 : 1.5);
+        Theme::PaintGlass(p, r, r.height() / 2, fill, focus ? focus_color : Theme::GlassEdge(),
+                          focus ? 4.0 : 1.5);
         QString label;
         switch (buttons[i]) {
         case Button::Play:
@@ -941,6 +1408,170 @@ void Banner::paintEvent(QPaintEvent*) {
         p.drawText(r, Qt::AlignCenter, label);
     }
     p.setOpacity(1.0);
+}
+
+// ----- MultiplayerPanel -----
+
+MultiplayerPanel::MultiplayerPanel(QMenu* menu, QWidget* parent) : QWidget(parent) {
+    setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
+    for (QAction* action : menu->actions()) {
+        if (!action->isSeparator() && action->isVisible() && action->menu() == nullptr) {
+            actions.append(action);
+        }
+    }
+    for (int i = 0; i < actions.size(); ++i) {
+        if (actions[i]->isEnabled()) {
+            selected = i;
+            break;
+        }
+    }
+}
+
+QRectF MultiplayerPanel::PanelRect() const {
+    const qreal w = std::clamp(width() * 0.42, 380.0, 620.0);
+    const qreal h = 110 + 64.0 * std::max<qsizetype>(1, actions.size()) + 80;
+    return QRectF((width() - w) / 2, (height() - h) / 2, w, h);
+}
+
+QRectF MultiplayerPanel::RowRect(int index) const {
+    const QRectF panel = PanelRect();
+    if (index == actions.size()) {
+        // The Close row at the bottom.
+        return QRectF(panel.center().x() - 90, panel.bottom() - 74, 180, 52);
+    }
+    return QRectF(panel.left() + 28, panel.top() + 96 + index * 64, panel.width() - 56, 54);
+}
+
+int MultiplayerPanel::RowAt(QPoint position) const {
+    for (int i = 0; i <= actions.size(); ++i) {
+        if (RowRect(i).contains(position)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void MultiplayerPanel::Trigger(int index) {
+    if (index == actions.size()) {
+        emit Closed();
+        return;
+    }
+    if (index < 0 || index > actions.size() || !actions[index]->isEnabled()) {
+        return;
+    }
+    QPointer<QAction> action = actions[index];
+    emit Closed();
+    // Let the panel close before the action opens its own window.
+    QTimer::singleShot(0, action, [action] {
+        if (action) {
+            action->trigger();
+        }
+    });
+}
+
+bool MultiplayerPanel::event(QEvent* event) {
+    if (IsEscape(event)) {
+        event->accept();
+        return true;
+    }
+    return QWidget::event(event);
+}
+
+void MultiplayerPanel::keyPressEvent(QKeyEvent* event) {
+    const int rows = static_cast<int>(actions.size()) + 1;
+    if (event->key() != Qt::Key_Return && event->key() != Qt::Key_Enter) {
+        focus_player = -1;
+    }
+    switch (event->key()) {
+    case Qt::Key_Up:
+    case Qt::Key_Backtab:
+        selected = std::max(0, selected - 1);
+        update();
+        break;
+    case Qt::Key_Down:
+    case Qt::Key_Tab:
+        selected = std::min(rows - 1, selected + 1);
+        update();
+        break;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+    case Qt::Key_Space:
+        Trigger(selected);
+        break;
+    case Qt::Key_Escape:
+    case Qt::Key_Backspace:
+        emit Closed();
+        break;
+    case Qt::Key_Left:
+    case Qt::Key_Right:
+        break;
+    default:
+        QWidget::keyPressEvent(event);
+        return;
+    }
+    event->accept();
+}
+
+void MultiplayerPanel::mouseMoveEvent(QMouseEvent* event) {
+    focus_player =
+        event->spontaneous() ? 0 : parentWidget()->property("channelPointerPlayer").toInt();
+    const int row = RowAt(event->position().toPoint());
+    setCursor(row >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    if (row >= 0 && row != selected) {
+        selected = row;
+        update();
+    }
+}
+
+void MultiplayerPanel::mousePressEvent(QMouseEvent* event) {
+    if (event->button() == Qt::RightButton || event->button() == Qt::BackButton) {
+        emit Closed();
+        return;
+    }
+    if (event->button() != Qt::LeftButton) {
+        return;
+    }
+    if (const int row = RowAt(event->position().toPoint()); row >= 0) {
+        Trigger(row);
+    } else if (!PanelRect().contains(event->position())) {
+        emit Closed();
+    }
+}
+
+void MultiplayerPanel::paintEvent(QPaintEvent*) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.fillRect(rect(), QColor(0, 0, 0, Theme::Light() ? 90 : 140));
+    const QRectF panel = PanelRect();
+    Theme::PaintGlass(p, panel, 28, Theme::Glass(), Theme::GlassEdge(), 1.5);
+    const QColor focus_color =
+        focus_player >= 0 ? Theme::PlayerColor(focus_player) : Theme::Focus();
+
+    p.setPen(Theme::Ink());
+    p.setFont(Spotlight::Font(26, 750));
+    p.drawText(QRectF(panel.left(), panel.top() + 24, panel.width(), 40), Qt::AlignCenter,
+               tr("Multiplayer"));
+    p.setPen(Theme::InkSoft());
+    p.setFont(Spotlight::Font(14, 600));
+    p.drawText(QRectF(panel.left(), panel.top() + 62, panel.width(), 24), Qt::AlignCenter,
+               tr("Play together online in rooms"));
+
+    for (int i = 0; i <= actions.size(); ++i) {
+        const QRectF r = RowRect(i);
+        const bool focus = i == selected;
+        const bool enabled = i == actions.size() || actions[i]->isEnabled();
+        Theme::PaintGlass(p, r, r.height() / 2, enabled ? Theme::Glass() : Theme::Placeholder(),
+                          focus ? focus_color : Theme::GlassEdge(), focus ? 4.0 : 1.2);
+        QString text = i == actions.size() ? tr("Close") : actions[i]->text();
+        text.remove(QLatin1Char('&'));
+        if (text.endsWith(QStringLiteral("..."))) {
+            text.chop(3);
+        }
+        p.setPen(enabled ? Theme::Ink() : Theme::InkSoft());
+        p.setFont(Spotlight::Font(17, 650));
+        p.drawText(r, Qt::AlignCenter, text);
+    }
 }
 
 } // namespace Channel

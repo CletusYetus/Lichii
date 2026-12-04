@@ -254,7 +254,7 @@ void PauseOverlay::paintEvent(QPaintEvent*) {
 
     const auto tiles = Tiles();
     const QColor focus_color =
-        focus_player >= 0 ? Theme::PlayerColor(focus_player) : Theme::Highlight();
+        focus_player >= 0 ? Theme::PlayerColor(focus_player) : Theme::Focus();
     for (int i = 0; i < tiles.size(); ++i) {
         QRectF r = TileRect(i);
         const bool focus = i == selected;
