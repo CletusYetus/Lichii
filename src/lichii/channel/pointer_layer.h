@@ -6,6 +6,7 @@
 #include <array>
 #include <deque>
 #include <functional>
+#include <memory>
 
 #include <QElapsedTimer>
 #include <QPointF>
@@ -14,16 +15,22 @@
 #include <QWidget>
 
 #include "common/common_types.h"
+#include "lichii/channel/pad_reader.h"
 #include "lichii/channel/pointer_math.h"
 
 namespace Core::HID {
 class HIDCore;
 }
+namespace InputCommon {
+class InputSubsystem;
+}
 
 namespace Channel {
 
-// Laser pointers for up to eight players over Lichii's own screens. Each connected player's gyro
-// (or right stick, for controllers without one) moves a dot in that player's colour; hovering and
+// Pointers for up to eight players over Lichii's own screens. Each connected player's gyro
+// (or right stick, for controllers without one) moves an arrow in that player's colour. Game
+// controllers that are not mapped to a player (a DualSense, say) are read directly and take the
+// first free player, or a keyboard player's place; hovering and
 // A act through ordinary mouse events on the widget under the dot, so every Channel page works
 // with it unchanged. The layer reads no input at all while it is inactive: SetActive follows the
 // emulation state, never a page, and is off while a game runs.
@@ -33,7 +40,8 @@ class PointerLayer final : public QWidget {
 public:
     static constexpr int MaxPlayers = 8;
 
-    PointerLayer(Core::HID::HIDCore& hid_core, QWidget* parent);
+    PointerLayer(Core::HID::HIDCore& hid_core, InputCommon::InputSubsystem* input,
+                 QWidget* parent);
     ~PointerLayer() override;
 
     void SetEmulationState(Pointer::EmulationState state);
@@ -65,17 +73,22 @@ private:
         u64 buttons = 0;
         qint64 recentre_since = -1;
         qint64 last_motion = 0;
+        int nav_key = 0;       // Direction held on a directly read pad, for key repeat.
+        qint64 nav_next = 0;   // When that direction repeats.
     };
 
     void SetActive(bool active);
     void Poll();
     void Hover(int player);
     void SendKey(int player, int key);
+    void SendMenuKey(int player, int key);
     QWidget* TargetAt(QPointF position) const;
 
     Core::HID::HIDCore& hid_core;
     std::function<bool()> enabled_for;
     std::array<Player, MaxPlayers> players{};
+    std::unique_ptr<PadReader> pads;
+    QTimer pad_refresh;
     QTimer poll_timer;
     QElapsedTimer clock;
     qint64 last_poll = 0;

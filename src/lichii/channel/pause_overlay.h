@@ -14,6 +14,10 @@ namespace Core::HID {
 class HIDCore;
 }
 
+namespace InputCommon {
+class InputSubsystem;
+}
+
 namespace Channel {
 
 class PointerLayer;
@@ -25,7 +29,8 @@ class PauseOverlay final : public QWidget {
     Q_OBJECT
 
 public:
-    PauseOverlay(QWidget* anchor, const QString& game_title, Core::HID::HIDCore& hid_core);
+    PauseOverlay(QWidget* anchor, const QString& game_title, Core::HID::HIDCore& hid_core,
+                 InputCommon::InputSubsystem* input);
     ~PauseOverlay() override;
 
     // Follows the game frame when the window moves or resizes.

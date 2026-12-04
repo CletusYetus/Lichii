@@ -25,6 +25,7 @@
 #include "frontend_common/play_time_manager.h"
 #include "lichii/channel/channel_theme.h"
 #include "lichii/channel/controllers_page.h"
+#include "lichii/channel/dialog_keys.h"
 #include "lichii/channel/home.h"
 #include "lichii/channel/order.h"
 #include "lichii/game/game_list.h"
@@ -291,41 +292,7 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
 
 void Home::ForwardToDialog(Qt::Key key) {
     // A settings window opened from the Channel home: the controller moves through its options.
-    QWidget* modal = QApplication::activeModalWidget();
-    if (modal == nullptr || modal->parentWidget() == nullptr ||
-        modal->parentWidget()->window() != window()) {
-        return;
-    }
-    // A button being mapped listens to the controller itself.
-    if (QWidget::keyboardGrabber() != nullptr) {
-        return;
-    }
-    QWidget* focus = QApplication::focusWidget();
-    if (focus == nullptr || focus->window() != modal) {
-        focus = modal;
-    }
-    Qt::Key sent = key;
-    switch (key) {
-    case Qt::Key_Up:
-        sent = Qt::Key_Backtab;
-        break;
-    case Qt::Key_Down:
-        sent = Qt::Key_Tab;
-        break;
-    case Qt::Key_Return:
-    case Qt::Key_Enter:
-        sent = Qt::Key_Space;
-        break;
-    default:
-        break;
-    }
-    const Qt::KeyboardModifiers modifiers =
-        sent == Qt::Key_Backtab ? Qt::ShiftModifier : Qt::NoModifier;
-    const QString text = sent == Qt::Key_Space ? QStringLiteral(" ") : QString{};
-    QKeyEvent press(QEvent::KeyPress, sent, modifiers, text);
-    QCoreApplication::sendEvent(focus, &press);
-    QKeyEvent release(QEvent::KeyRelease, sent, modifiers, text);
-    QCoreApplication::sendEvent(focus, &release);
+    SendKeyToDialog(window(), key);
 }
 
 Home::~Home() {

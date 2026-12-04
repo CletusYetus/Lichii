@@ -1371,7 +1371,8 @@ void MainWindow::InitializeWidgets() {
     connect(&guide_timer, &QTimer::timeout, this, &MainWindow::PollGuideButton);
     resume_timer.setInterval(16);
     connect(&resume_timer, &QTimer::timeout, this, &MainWindow::ResumeWhenButtonsReleased);
-    pointer_layer = new Channel::PointerLayer(QtCommon::system->HIDCore(), ui->centralwidget);
+    pointer_layer = new Channel::PointerLayer(QtCommon::system->HIDCore(), input_subsystem.get(),
+                                              ui->centralwidget);
     pointer_layer->SetEnabledFor([this] {
         return style_chooser != nullptr ||
                (channel_home != nullptr && home_stack->isVisible() &&
@@ -5368,7 +5369,7 @@ void MainWindow::OpenPauseOverlay() {
     SetChannelGameState(static_cast<int>(Channel::GameState::State::Paused));
     UpdatePointerState();
     pause_overlay = new Channel::PauseOverlay(render_window, current_game_title,
-                                              QtCommon::system->HIDCore());
+                                              QtCommon::system->HIDCore(), input_subsystem.get());
     connect(pause_overlay, &Channel::PauseOverlay::ResumeRequested, this,
             &MainWindow::ResumeFromPause);
     connect(pause_overlay, &Channel::PauseOverlay::HomeRequested, this, &MainWindow::SuspendToHome);

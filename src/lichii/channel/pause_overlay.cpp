@@ -16,10 +16,10 @@
 namespace Channel {
 
 PauseOverlay::PauseOverlay(QWidget* anchor_, const QString& game_title,
-                           Core::HID::HIDCore& hid_core)
+                           Core::HID::HIDCore& hid_core, InputCommon::InputSubsystem* input)
     : QWidget(anchor_ ? anchor_->window() : nullptr, Qt::Tool | Qt::FramelessWindowHint),
       anchor(anchor_), title(game_title), navigation(new ControllerNavigation(hid_core, this)),
-      pointers(new PointerLayer(hid_core, this)) {
+      pointers(new PointerLayer(hid_core, input, this)) {
     setObjectName(QStringLiteral("channelPauseOverlay"));
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_DeleteOnClose);

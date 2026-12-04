@@ -8,11 +8,14 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QRadialGradient>
+#include <QPainterPath>
 
+#include "common/param_package.h"
+#include "common/settings.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
 #include "lichii/channel/channel_theme.h"
+#include "lichii/channel/dialog_keys.h"
 #include "lichii/channel/pointer_layer.h"
 
 namespace Channel {
@@ -34,14 +37,26 @@ constexpr u64 ButtonR = 1ULL << 7;
 constexpr u64 ButtonZL = 1ULL << 8;
 constexpr u64 ButtonZR = 1ULL << 9;
 
+constexpr u64 DLeft = 1ULL << 12;
+constexpr u64 DUp = 1ULL << 13;
+constexpr u64 DRight = 1ULL << 14;
+constexpr u64 DDown = 1ULL << 15;
+
+constexpr qint64 NavFirstRepeatMs = 380;
+constexpr qint64 NavRepeatMs = 110;
+constexpr float NavStick = 0.6f;
+
 constexpr float StickMax = 32767.0f;
 // Motion reports rotation in turns per second.
 constexpr float TurnsToRadians = 6.2831853f;
 
 } // namespace
 
-PointerLayer::PointerLayer(Core::HID::HIDCore& hid_core_, QWidget* parent)
-    : QWidget(parent), hid_core(hid_core_) {
+PointerLayer::PointerLayer(Core::HID::HIDCore& hid_core_, InputCommon::InputSubsystem* input,
+                           QWidget* parent)
+    : QWidget(parent), hid_core(hid_core_), pads(std::make_unique<PadReader>(input)) {
+    pad_refresh.setInterval(1000);
+    connect(&pad_refresh, &QTimer::timeout, this, [this] { pads->Refresh(); });
     setObjectName(QStringLiteral("channelPointerLayer"));
     setAttribute(Qt::WA_TransparentForMouseEvents);
     setAttribute(Qt::WA_NoSystemBackground);
@@ -81,9 +96,12 @@ void PointerLayer::SetActive(bool new_active) {
         // Buttons still held from the game count as held, not as new presses here.
         prime = true;
         last_poll = clock.elapsed();
+        pads->Refresh();
+        pad_refresh.start();
         poll_timer.start();
     } else {
         poll_timer.stop();
+        pad_refresh.stop();
         for (auto& player : players) {
             player.visible = false;
             player.trail.clear();
@@ -153,6 +171,40 @@ void PointerLayer::SendKey(int index, int key) {
     }
 }
 
+void PointerLayer::SendMenuKey(int index, int key) {
+    if (window()->isActiveWindow()) {
+        SendKey(index, key);
+    } else {
+        SendKeyToDialog(window(), static_cast<Qt::Key>(key));
+    }
+}
+
+namespace {
+
+// One player's input for a poll, from their emulated controller or a directly read pad.
+struct Input {
+    bool connected = false;
+    bool direct = false; // A pad read directly, which also navigates the menu.
+    u64 buttons = 0;
+    bool gyro_seen = false;
+    float yaw = 0;   // Turns per second.
+    float pitch = 0; // Turns per second.
+    float left_x = 0, left_y = 0, right_x = 0, right_y = 0;
+};
+
+std::string EngineOf(const Settings::PlayerInput& player) {
+    return Common::ParamPackage(player.buttons[Settings::NativeButton::A]).Get("engine", "");
+}
+
+bool MappedTo(const Settings::PlayerInput& player, const PadReader::Pad& pad) {
+    const Common::ParamPackage param(player.buttons[Settings::NativeButton::A]);
+    const std::string engine = param.Get("engine", "");
+    return (engine == "sdl" || engine == "joycon") && param.Get("guid", "") == pad.guid &&
+           param.Get("port", 0) == pad.port;
+}
+
+} // namespace
+
 void PointerLayer::Poll() {
     if (!active) {
         return;
@@ -160,20 +212,88 @@ void PointerLayer::Poll() {
     const qint64 now = clock.elapsed();
     const float dt = std::clamp(static_cast<float>(now - last_poll) / 1000.0f, 0.001f, 0.05f);
     last_poll = now;
-    const bool shown = enabled_for && enabled_for() && window()->isActiveWindow();
+    const bool enabled = enabled_for && enabled_for();
+    const bool shown = enabled && window()->isActiveWindow();
+    // A settings window over the Channel home: directly read pads move through it.
+    const bool in_dialog = enabled && !shown && ModalOver(window()) != nullptr;
     const float w = static_cast<float>(width());
     const float h = static_cast<float>(height());
     bool any_visible = false;
     bool repaint = false;
 
+    // Players' emulated controllers first.
+    const auto& settings_players = Settings::values.players.GetValue();
+    std::array<Input, MaxPlayers> inputs{};
+    std::array<bool, MaxPlayers> keyboard_only{};
     for (int i = 0; i < MaxPlayers; ++i) {
-        auto& player = players[static_cast<std::size_t>(i)];
         auto* controller = hid_core.GetEmulatedControllerByIndex(static_cast<std::size_t>(i));
         if (i == 0 && (!controller || !controller->IsConnected())) {
             controller = hid_core.GetEmulatedControllerByIndex(HandheldIndex);
         }
-        const bool connected = controller && controller->IsConnected();
-        if (!connected) {
+        if (!controller || !controller->IsConnected()) {
+            continue;
+        }
+        Input& in = inputs[static_cast<std::size_t>(i)];
+        in.connected = true;
+        in.buttons = static_cast<u64>(controller->GetNpadButtons().raw);
+        const auto motions = controller->GetMotions();
+        auto gyro = motions[0].gyro;
+        if (gyro.Length() == 0.0f) {
+            gyro = motions[1].gyro;
+        }
+        in.gyro_seen = gyro.Length() > 1e-5f;
+        in.yaw = gyro.elems[2];
+        in.pitch = gyro.elems[0];
+        const auto sticks = controller->GetSticks();
+        in.left_x = static_cast<float>(sticks.left.x) / StickMax;
+        in.left_y = static_cast<float>(sticks.left.y) / StickMax;
+        in.right_x = static_cast<float>(sticks.right.x) / StickMax;
+        in.right_y = static_cast<float>(sticks.right.y) / StickMax;
+        const std::string engine = EngineOf(settings_players[static_cast<std::size_t>(i)]);
+        keyboard_only[static_cast<std::size_t>(i)] = engine.empty() || engine == "keyboard";
+    }
+
+    // Then every game controller read directly. One mapped to a player lends that player its gyro
+    // when the mapping has none (motion on keys, say); any other takes the first free player.
+    std::array<bool, MaxPlayers> taken{};
+    for (const auto& pad : pads->Snapshot()) {
+        int slot = -1;
+        for (int i = 0; i < MaxPlayers; ++i) {
+            const auto& setting = settings_players[static_cast<std::size_t>(i)];
+            if (setting.connected && MappedTo(setting, pad)) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot >= 0) {
+            Input& in = inputs[static_cast<std::size_t>(slot)];
+            if (!in.gyro_seen && pad.has_gyro) {
+                in.gyro_seen = true;
+                in.yaw = pad.yaw;
+                in.pitch = pad.pitch;
+            }
+            continue;
+        }
+        for (int i = 0; i < MaxPlayers; ++i) {
+            const auto s = static_cast<std::size_t>(i);
+            if (!taken[s] && (!inputs[s].connected || keyboard_only[s])) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot < 0) {
+            continue;
+        }
+        const auto s = static_cast<std::size_t>(slot);
+        taken[s] = true;
+        inputs[s] = Input{true,       true,        pad.buttons,  pad.has_gyro, pad.yaw,
+                          pad.pitch,  pad.left_x,  pad.left_y,   pad.right_x,  pad.right_y};
+    }
+
+    for (int i = 0; i < MaxPlayers; ++i) {
+        auto& player = players[static_cast<std::size_t>(i)];
+        const Input& in = inputs[static_cast<std::size_t>(i)];
+        if (!in.connected) {
             if (player.connected || player.visible) {
                 player = Player{};
                 repaint = true;
@@ -185,32 +305,73 @@ void PointerLayer::Poll() {
             player.position = Pointer::StartPosition(i, w, h);
         }
 
-        const u64 buttons = static_cast<u64>(controller->GetNpadButtons().raw);
+        const u64 buttons = in.buttons;
         const u64 pressed = prime ? 0 : (buttons & ~player.buttons);
         player.buttons = buttons;
+
+        // A directly read pad moves the menu focus with the d-pad and left stick, as player 1's
+        // mapped controller does through the controller navigation.
+        int nav = 0;
+        if (in.direct) {
+            if ((buttons & DUp) || in.left_y > NavStick) {
+                nav = Qt::Key_Up;
+            } else if ((buttons & DDown) || in.left_y < -NavStick) {
+                nav = Qt::Key_Down;
+            } else if ((buttons & DLeft) || in.left_x < -NavStick) {
+                nav = Qt::Key_Left;
+            } else if ((buttons & DRight) || in.left_x > NavStick) {
+                nav = Qt::Key_Right;
+            }
+        }
+        const auto navigate = [&] {
+            if (prime || nav == 0) {
+                player.nav_key = nav;
+                return;
+            }
+            if (nav != player.nav_key) {
+                player.nav_key = nav;
+                player.nav_next = now + NavFirstRepeatMs;
+            } else if (now >= player.nav_next) {
+                player.nav_next = now + NavRepeatMs;
+            } else {
+                return;
+            }
+            // The focus moved by keys: the pointer steps aside so A acts on the focus.
+            player.visible = false;
+            player.trail.clear();
+            repaint = true;
+            SendMenuKey(i, nav);
+        };
+
+        if (in_dialog && in.direct) {
+            navigate();
+            if (pressed & ButtonA) {
+                SendKeyToDialog(window(), Qt::Key_Return);
+            }
+            if (pressed & ButtonB) {
+                SendKeyToDialog(window(), Qt::Key_Escape);
+            }
+            continue;
+        }
         if (!shown) {
             continue;
         }
+        navigate();
 
         // Gyro: yaw turns the pointer left and right, pitch moves it up and down.
-        const auto motions = controller->GetMotions();
-        auto gyro = motions[0].gyro;
-        if (gyro.Length() == 0.0f) {
-            gyro = motions[1].gyro;
-        }
-        if (gyro.Length() > 1e-5f) {
+        if (in.gyro_seen) {
             player.seen_gyro = true;
         }
-        const auto sticks = controller->GetSticks();
-        float stick_x = static_cast<float>(sticks.right.x) / StickMax;
-        float stick_y = static_cast<float>(sticks.right.y) / StickMax;
-        if (i != 0 && std::abs(stick_x) + std::abs(stick_y) < 0.2f) {
-            // Other players may point with the left stick too; player 1's moves the d-pad focus.
-            stick_x = static_cast<float>(sticks.left.x) / StickMax;
-            stick_y = static_cast<float>(sticks.left.y) / StickMax;
+        float stick_x = in.right_x;
+        float stick_y = in.right_y;
+        if (i != 0 && !in.direct && std::abs(stick_x) + std::abs(stick_y) < 0.2f) {
+            // Other mapped players may point with the left stick too; player 1's and directly
+            // read pads' move the focus.
+            stick_x = in.left_x;
+            stick_y = in.left_y;
         }
         const auto step = Pointer::Advance(player.position, player.velocity, player.seen_gyro,
-                                           gyro.elems[2] * TurnsToRadians, gyro.elems[0] * TurnsToRadians,
+                                           in.yaw * TurnsToRadians, in.pitch * TurnsToRadians,
                                            stick_x, stick_y, dt, w, h);
         const float moved = std::abs(step.position.x - player.position.x) +
                             std::abs(step.position.y - player.position.y);
@@ -253,15 +414,27 @@ void PointerLayer::Poll() {
         }
 
         if (pressed != 0) {
-            player.visible = true;
-            player.last_motion = now;
-            // Player 1's A and B already reach the page as Enter and Escape through the
-            // controller navigation, which acts on what the pointer hovers.
-            if ((pressed & ButtonA) && i != 0) {
-                Click(i);
-            }
-            if ((pressed & ButtonB) && i != 0) {
-                SendKey(i, Qt::Key_Escape);
+            if (in.direct) {
+                // A clicks under the pointer while it shows, otherwise presses the focus.
+                if (pressed & ButtonA) {
+                    if (player.visible) {
+                        Click(i);
+                    } else {
+                        SendKey(i, Qt::Key_Return);
+                    }
+                }
+                if (pressed & ButtonB) {
+                    SendKey(i, Qt::Key_Escape);
+                }
+            } else {
+                // Player 1's A and B already reach the page as Enter and Escape through the
+                // controller navigation, which acts on what the pointer hovers.
+                if ((pressed & ButtonA) && i != 0) {
+                    Click(i);
+                }
+                if ((pressed & ButtonB) && i != 0) {
+                    SendKey(i, Qt::Key_Escape);
+                }
             }
             if (pressed & (ButtonL | ButtonZL)) {
                 SendKey(i, Qt::Key_PageUp);
@@ -315,8 +488,17 @@ bool PointerLayer::eventFilter(QObject* watched, QEvent* event) {
 void PointerLayer::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(Qt::NoPen);
-    const qreal unit = std::max(8.0, std::min(width(), height()) / 90.0);
+    const qreal scale = std::max(1.0, std::min(width(), height()) / 560.0);
+    // A mouse-style arrow, tip at the origin, in units of the classic 12 x 19 cursor.
+    QPainterPath arrow;
+    arrow.moveTo(0, 0);
+    arrow.lineTo(0, 17);
+    arrow.lineTo(4.2, 13.2);
+    arrow.lineTo(7.2, 19.6);
+    arrow.lineTo(10.0, 18.4);
+    arrow.lineTo(7.0, 12.2);
+    arrow.lineTo(12.4, 12.2);
+    arrow.closeSubpath();
     // Draw player 1 last so it sits on top.
     for (int i = MaxPlayers - 1; i >= 0; --i) {
         const auto& player = players[static_cast<std::size_t>(i)];
@@ -324,36 +506,29 @@ void PointerLayer::paintEvent(QPaintEvent*) {
             continue;
         }
         const QColor color = Theme::PlayerColor(i);
-        // Fading trail.
-        for (std::size_t t = player.trail.size(); t-- > 1;) {
-            QColor c = color;
-            c.setAlphaF(0.35 * (1.0 - static_cast<double>(t) / TrailLength));
-            p.setBrush(c);
-            const qreal r = unit * 0.55 * (1.0 - static_cast<double>(t) / (TrailLength + 2));
-            p.drawEllipse(player.trail[t], r, r);
-        }
-        const QPointF c = player.trail.front();
-        // Glow.
-        QRadialGradient glow(c, unit * 2.4);
-        QColor inner = color;
-        inner.setAlpha(150);
-        QColor outer = color;
-        outer.setAlpha(0);
-        glow.setColorAt(0.0, inner);
-        glow.setColorAt(1.0, outer);
-        p.setBrush(glow);
-        p.drawEllipse(c, unit * 2.4, unit * 2.4);
-        // Bright core with a white centre, like a laser dot.
-        p.setBrush(color);
-        p.drawEllipse(c, unit * 0.75, unit * 0.75);
-        p.setBrush(QColor(255, 255, 255, 230));
-        p.drawEllipse(c, unit * 0.32, unit * 0.32);
-        // Player number beside the dot.
-        p.setFont(Spotlight::Font(static_cast<int>(unit * 1.1), 800));
-        p.setPen(color);
-        p.drawText(QRectF(c.x() + unit * 1.2, c.y() - unit * 2.6, unit * 4, unit * 1.6),
-                   Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("P%1").arg(i + 1));
+        const QPointF tip = player.trail.front();
+        p.save();
+        p.translate(tip);
+        p.scale(scale * 1.35, scale * 1.35);
+        // Soft shadow, then the coloured arrow with a white edge so it reads on any art.
         p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 0, 0, 70));
+        p.drawPath(arrow.translated(1.2, 1.6));
+        p.setBrush(color);
+        p.setPen(QPen(Qt::white, 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPath(arrow);
+        p.restore();
+
+        // The player number on a small tag beside the arrow.
+        p.setFont(Spotlight::Font(static_cast<int>(11 * scale), 800));
+        const QString label = QStringLiteral("P%1").arg(i + 1);
+        const qreal tw = p.fontMetrics().horizontalAdvance(label) + 10 * scale;
+        const QRectF tag(tip.x() + 15 * scale, tip.y() + 19 * scale, tw, 17 * scale);
+        p.setPen(QPen(Qt::white, 1.2));
+        p.setBrush(color);
+        p.drawRoundedRect(tag, tag.height() / 2, tag.height() / 2);
+        p.setPen(Qt::white);
+        p.drawText(tag, Qt::AlignCenter, label);
     }
 }
 
