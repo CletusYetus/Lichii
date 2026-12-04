@@ -42,6 +42,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpression>
+#include <QSet>
 #include <QScrollArea>
 #include <QScopedValueRollback>
 #include <QSignalBlocker>
@@ -963,28 +964,36 @@ void ConfigureDialog::BuildArtwork(int category) {
         }
         return {artwork_games[index].program_id, artwork_games[index].icon};
     };
+    // Games whose icon was changed or removed here: the library's picture of them is old.
+    auto changed_icons = std::make_shared<QSet<u64>>();
     const auto refresh = [current, icon_preview, banner_preview, choose_icon, remove_icon,
-                          choose_banner, remove_banner] {
+                          choose_banner, remove_banner, changed_icons] {
         const auto [id, icon] = current();
         const qreal ratio = icon_preview->devicePixelRatioF();
         QImage icon_image;
         if (const auto custom = QtCommon::Game::ReadCustomArtwork(id); !custom.empty()) {
             icon_image = QImage::fromData(custom.data(), static_cast<int>(custom.size()));
         }
-        if (icon_image.isNull()) {
+        const bool has_custom = !icon_image.isNull() ||
+                                !Channel::Art::AnimatedPath(id, Channel::Art::Slot::Icon).isEmpty();
+        if (icon_image.isNull() && !changed_icons->contains(id)) {
             icon_image = icon.toImage();
         }
-        icon_preview->setPixmap(
-            ArtworkPreview(icon_image, icon_preview->size(), ratio, tr("No icon")));
+        icon_preview->setPixmap(ArtworkPreview(icon_image, icon_preview->size(), ratio,
+                                               changed_icons->contains(id)
+                                                   ? tr("The game's own icon")
+                                                   : tr("No icon")));
         QImage banner = Spotlight::HeroArt::Instance().Image(id);
         if (banner.isNull() && id != 0) {
             banner = QImage(Spotlight::HeroArt::Path(id));
         }
         banner_preview->setPixmap(ArtworkPreview(banner, banner_preview->size(), ratio,
                                                  tr("No banner yet")));
-        for (auto* button : {choose_icon, remove_icon, choose_banner, remove_banner}) {
+        for (auto* button : {choose_icon, choose_banner, remove_banner}) {
             button->setEnabled(id != 0);
         }
+        // Remove only when there is a picked icon to remove.
+        remove_icon->setEnabled(id != 0 && has_custom);
     };
     connect(game, &QComboBox::currentIndexChanged, block, [refresh](int) { refresh(); });
     connect(&Spotlight::HeroArt::Instance(), &Spotlight::HeroArt::Ready, block,
@@ -994,7 +1003,8 @@ void ConfigureDialog::BuildArtwork(int category) {
             title, QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
             Channel::Art::Filter());
     };
-    connect(choose_icon, &QAbstractButton::clicked, block, [this, current, refresh, pick_file] {
+    connect(choose_icon, &QAbstractButton::clicked, block,
+            [this, current, refresh, pick_file, changed_icons] {
         const u64 id = current().first;
         const QString path = pick_file(tr("Select Game Icon"));
         if (id == 0 || path.isEmpty() || !Channel::Art::ConfirmLarge(this, path)) {
@@ -1012,15 +1022,28 @@ void ConfigureDialog::BuildArtwork(int category) {
         if (!moving) {
             Channel::Art::ClearAnimated(id, Channel::Art::Slot::Icon);
         }
+        changed_icons->insert(id);
+        // The library and the Channel tiles read the icons again when Settings closes.
+        UISettings::values.is_game_list_reload_pending.exchange(true);
         emit CustomArtworkChanged(id);
         refresh();
     });
-    connect(remove_icon, &QAbstractButton::clicked, block, [this, current, refresh] {
+    connect(remove_icon, &QAbstractButton::clicked, block,
+            [this, current, refresh, changed_icons] {
         const u64 id = current().first;
-        Channel::Art::ClearAnimated(id, Channel::Art::Slot::Icon);
-        if (id != 0 && QtCommon::Game::RemoveCustomArtwork(id)) {
-            emit CustomArtworkChanged(id);
+        if (id == 0) {
+            return;
         }
+        Channel::Art::ClearAnimated(id, Channel::Art::Slot::Icon);
+        const bool had_file = !QtCommon::Game::ReadCustomArtwork(id).empty();
+        if (had_file && !QtCommon::Game::RemoveCustomArtwork(id)) {
+            QMessageBox::warning(this, tr("Icon not removed"),
+                                 tr("The icon file couldn't be deleted. Close the game if it is "
+                                    "running and try again."));
+        }
+        changed_icons->insert(id);
+        UISettings::values.is_game_list_reload_pending.exchange(true);
+        emit CustomArtworkChanged(id);
         refresh();
     });
     connect(choose_banner, &QAbstractButton::clicked, block, [this, current, refresh, pick_file] {

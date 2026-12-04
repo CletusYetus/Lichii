@@ -267,6 +267,9 @@ void UsersPage::RunAction(int index) {
     case Action::Picture:
         ChangePicture();
         break;
+    case Action::RemovePicture:
+        RemovePicture();
+        break;
     case Action::Name:
         ChangeName();
         break;
@@ -336,6 +339,20 @@ void UsersPage::resizeEvent(QResizeEvent* event) {
     if (child) {
         child->setGeometry(rect());
     }
+}
+
+void UsersPage::RemovePicture() {
+    if (!editable || IsAddCard(selected)) {
+        return;
+    }
+    const auto uuid = manager.GetUser(static_cast<std::size_t>(selected));
+    if (!uuid) {
+        return;
+    }
+    if (Users::SaveAvatar(*uuid, Users::DefaultAvatar(256))) {
+        emit Changed();
+    }
+    update();
 }
 
 void UsersPage::ChangeName() {
@@ -638,6 +655,9 @@ void UsersPage::paintEvent(QPaintEvent*) {
         switch (static_cast<Action>(i)) {
         case Action::Picture:
             label = tr("Change picture");
+            break;
+        case Action::RemovePicture:
+            label = tr("Remove picture");
             break;
         case Action::Name:
             label = tr("Change name");
