@@ -95,173 +95,198 @@ bool IsKeyboard(const Settings::PlayerInput& player) {
     return param.Get("engine", "") == "keyboard";
 }
 
-// Outline drawings of each kind of controller, and of a keyboard: strokes only, no fill, so every
-// kind reads by its shape.
+// Outline drawings of each kind of controller, and of a keyboard: strokes only, no fill. Each
+// body is one outline (its parts joined into a single shape), and every button sits clear of
+// the outline and of the other buttons, so no two shapes cross.
 void PaintDevice(QPainter& p, const QRectF& area, Settings::ControllerType type, bool keyboard,
                  const QColor& ink) {
     p.save();
     p.setRenderHint(QPainter::Antialiasing);
-    const qreal w = area.width();
-    const qreal h = area.height();
-    const qreal stroke = std::max(2.0, w / 70);
-    p.setPen(QPen(ink, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    // Drawn on a 100 x 64 grid centred in the area.
+    const qreal unit = std::min(area.width() / 100.0, area.height() / 64.0);
+    if (unit <= 0) {
+        p.restore();
+        return;
+    }
+    const qreal stroke = std::max(2.0, area.width() / 70);
+    p.translate(area.center());
+    p.scale(unit, unit);
+    p.translate(-50, -32);
+    p.setPen(QPen(ink, stroke / unit, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.setBrush(Qt::NoBrush);
-    const QPointF c = area.center();
+
     const auto stick = [&](QPointF at, qreal r) {
         p.drawEllipse(at, r, r);
-        p.drawEllipse(at, r * 0.45, r * 0.45);
+        p.drawEllipse(at, r * 0.5, r * 0.5);
     };
+    // Four round buttons in a diamond; s sets the spread.
     const auto face = [&](QPointF at, qreal s) {
         for (const QPointF d : {QPointF(0, -1), QPointF(1, 0), QPointF(0, 1), QPointF(-1, 0)}) {
-            p.drawEllipse(at + d * s * 1.7, s * 0.75, s * 0.75);
+            p.drawEllipse(at + d * s * 1.5, s * 0.62, s * 0.62);
         }
     };
+    // A cross pad as one outline.
     const auto dpad = [&](QPointF at, qreal s) {
         QPainterPath cross;
-        cross.addRect(QRectF(at.x() - s * 0.5, at.y() - s * 1.5, s, s * 3));
-        cross.addRect(QRectF(at.x() - s * 1.5, at.y() - s * 0.5, s * 3, s));
+        cross.addRoundedRect(QRectF(at.x() - s * 0.5, at.y() - s * 1.5, s, s * 3), s * 0.2,
+                             s * 0.2);
+        cross.addRoundedRect(QRectF(at.x() - s * 1.5, at.y() - s * 0.5, s * 3, s), s * 0.2,
+                             s * 0.2);
         p.drawPath(cross.simplified());
     };
-    // One half of a split pair: a tall rounded bar, rounder on its outer side.
-    const auto half = [&](const QRectF& r, bool left_half) {
+    const auto dot = [&](QPointF at, qreal r) { p.drawEllipse(at, r, r); };
+    const auto rotated_ellipse = [](QPointF centre, qreal rx, qreal ry, qreal degrees) {
+        QPainterPath ellipse;
+        ellipse.addEllipse(QPointF(0, 0), rx, ry);
+        QTransform t;
+        t.translate(centre.x(), centre.y());
+        t.rotate(degrees);
+        return t.map(ellipse);
+    };
+    // One half of a split pair, 16 x 44 at `origin`: round on its outer side, nearly square on
+    // the inner one. Left halves carry the stick on top, right halves the buttons.
+    const auto half_outline = [](QPointF origin, bool left_half) {
         QPainterPath path;
-        const qreal round = r.width() * 0.9;
+        const QRectF r(origin, QSizeF(16, 44));
+        constexpr qreal outer = 8;
+        constexpr qreal inner = 2;
         if (left_half) {
-            path.moveTo(r.right(), r.top());
-            path.lineTo(r.left() + round / 2, r.top());
-            path.arcTo(QRectF(r.left(), r.top(), round, round), 90, 90);
-            path.lineTo(r.left(), r.bottom() - round / 2);
-            path.arcTo(QRectF(r.left(), r.bottom() - round, round, round), 180, 90);
-            path.lineTo(r.right(), r.bottom());
-            path.closeSubpath();
-            p.drawPath(path);
-            stick(QPointF(r.center().x(), r.top() + r.height() * 0.3), r.width() * 0.24);
-            face(QPointF(r.center().x(), r.top() + r.height() * 0.62), r.width() * 0.1);
+            path.moveTo(r.right() - inner, r.top());
+            path.lineTo(r.left() + outer, r.top());
+            path.arcTo(QRectF(r.left(), r.top(), outer * 2, outer * 2), 90, 90);
+            path.lineTo(r.left(), r.bottom() - outer);
+            path.arcTo(QRectF(r.left(), r.bottom() - outer * 2, outer * 2, outer * 2), 180, 90);
+            path.lineTo(r.right() - inner, r.bottom());
+            path.arcTo(QRectF(r.right() - inner * 2, r.bottom() - inner * 2, inner * 2, inner * 2),
+                       270, 90);
+            path.lineTo(r.right(), r.top() + inner);
+            path.arcTo(QRectF(r.right() - inner * 2, r.top(), inner * 2, inner * 2), 0, 90);
         } else {
-            path.moveTo(r.left(), r.top());
-            path.lineTo(r.right() - round / 2, r.top());
-            path.arcTo(QRectF(r.right() - round, r.top(), round, round), 90, -90);
-            path.lineTo(r.right(), r.bottom() - round / 2);
-            path.arcTo(QRectF(r.right() - round, r.bottom() - round, round, round), 0, -90);
-            path.lineTo(r.left(), r.bottom());
-            path.closeSubpath();
-            p.drawPath(path);
-            face(QPointF(r.center().x(), r.top() + r.height() * 0.3), r.width() * 0.1);
-            stick(QPointF(r.center().x(), r.top() + r.height() * 0.62), r.width() * 0.24);
+            path.moveTo(r.left() + inner, r.top());
+            path.lineTo(r.right() - outer, r.top());
+            path.arcTo(QRectF(r.right() - outer * 2, r.top(), outer * 2, outer * 2), 90, -90);
+            path.lineTo(r.right(), r.bottom() - outer);
+            path.arcTo(QRectF(r.right() - outer * 2, r.bottom() - outer * 2, outer * 2, outer * 2),
+                       0, -90);
+            path.lineTo(r.left() + inner, r.bottom());
+            path.arcTo(QRectF(r.left(), r.bottom() - inner * 2, inner * 2, inner * 2), 270, -90);
+            path.lineTo(r.left(), r.top() + inner);
+            path.arcTo(QRectF(r.left(), r.top(), inner * 2, inner * 2), 180, -90);
+        }
+        path.closeSubpath();
+        return path;
+    };
+    const auto half_parts = [&](QPointF origin, bool left_half) {
+        const qreal x = origin.x() + 8;
+        if (left_half) {
+            stick(QPointF(x, origin.y() + 13), 4.2);
+            face(QPointF(x, origin.y() + 27), 2.6);
+            dot(QPointF(origin.x() + 12, origin.y() + 4.5), 1.1);
+        } else {
+            face(QPointF(x, origin.y() + 13), 2.6);
+            stick(QPointF(x, origin.y() + 27), 4.2);
+            dot(QPointF(origin.x() + 4, origin.y() + 4.5), 1.1);
         }
     };
 
     if (keyboard) {
-        // A keyboard: a wide frame with rows of keys and a space bar.
-        const QRectF body(area.left() + w * 0.04, c.y() - h * 0.3, w * 0.92, h * 0.6);
-        p.drawRoundedRect(body, h * 0.06, h * 0.06);
-        const qreal key = body.width() / 12.5;
-        const qreal pad = key * 0.45;
+        // A keyboard: a frame with three rows of keys and a space bar, all apart.
+        p.drawRoundedRect(QRectF(10, 17, 80, 31), 3, 3);
+        constexpr qreal key = 5;
+        constexpr qreal step = 6.2;
         for (int row = 0; row < 3; ++row) {
-            const int keys = 11 - row;
-            const qreal x0 = body.left() + pad + row * key * 0.35;
-            for (int k = 0; k < keys; ++k) {
-                p.drawRoundedRect(QRectF(x0 + k * key * 1.05, body.top() + pad + row * key * 1.05,
-                                         key * 0.85, key * 0.85),
-                                  key * 0.15, key * 0.15);
+            const qreal x0 = 13.4 + row * 1.8;
+            const qreal y = 20.5 + row * step;
+            for (int k = 0; k < 12 - row; ++k) {
+                p.drawRoundedRect(QRectF(x0 + k * step, y, key, key), 1, 1);
             }
         }
-        p.drawRoundedRect(QRectF(body.left() + body.width() * 0.28,
-                                 body.top() + pad + 3 * key * 1.05, body.width() * 0.44, key * 0.85),
-                          key * 0.15, key * 0.15);
+        p.drawRoundedRect(QRectF(30, 20.5 + 3 * step, 40, key), 1, 1);
         p.restore();
         return;
     }
 
     switch (type) {
     case Settings::ControllerType::DualJoyconDetached: {
-        const qreal hw = w * 0.2;
-        const qreal hh = h * 0.86;
-        half(QRectF(c.x() - hw - w * 0.06, c.y() - hh / 2, hw, hh), true);
-        half(QRectF(c.x() + w * 0.06, c.y() - hh / 2, hw, hh), false);
+        // Two halves standing apart.
+        const QPointF left(31, 10);
+        const QPointF right(53, 10);
+        p.drawPath(half_outline(left, true));
+        p.drawPath(half_outline(right, false));
+        half_parts(left, true);
+        half_parts(right, false);
         break;
     }
     case Settings::ControllerType::LeftJoycon:
     case Settings::ControllerType::RightJoycon: {
         // A single half held sideways.
         const bool left = type == Settings::ControllerType::LeftJoycon;
-        p.translate(c);
+        p.translate(50, 32);
         p.rotate(left ? -90 : 90);
-        const qreal hw = h * 0.42;
-        const qreal hh = w * 0.62;
-        half(QRectF(-hw / 2, -hh / 2, hw, hh), left);
+        p.scale(1.15, 1.15);
+        const QPointF origin(-8, -22);
+        p.drawPath(half_outline(origin, left));
+        half_parts(origin, left);
         break;
     }
     case Settings::ControllerType::Handheld: {
-        // Both halves on a screen.
-        const qreal bh = h * 0.62;
-        const qreal side = w * 0.14;
-        const QRectF screen(c.x() - w * 0.3, c.y() - bh / 2, w * 0.6, bh);
-        p.drawRect(screen);
-        p.drawRect(screen.adjusted(w * 0.03, w * 0.03, -w * 0.03, -w * 0.03));
-        half(QRectF(screen.left() - side, screen.top(), side, bh), true);
-        half(QRectF(screen.right(), screen.top(), side, bh), false);
+        // Both halves joined to a screen as one body, with the screen inset.
+        const QPointF left(12, 10);
+        const QPointF right(72, 10);
+        QPainterPath body = half_outline(left, true);
+        body = body.united(half_outline(right, false));
+        body.addRect(QRectF(27.9, 10, 44.2, 44));
+        p.drawPath(body.simplified());
+        p.drawRoundedRect(QRectF(32, 14, 36, 36), 2, 2);
+        half_parts(left, true);
+        half_parts(right, false);
         break;
     }
     case Settings::ControllerType::GameCube: {
-        // Round grips, a big main button with smaller ones around it, a small second stick.
-        QPainterPath path;
-        const QRectF body(c.x() - w * 0.34, c.y() - h * 0.32, w * 0.68, h * 0.46);
-        path.addRoundedRect(body, h * 0.22, h * 0.22);
-        path.addEllipse(QRectF(body.left() - w * 0.04, body.center().y() - h * 0.04, w * 0.24,
-                               h * 0.5));
-        path.addEllipse(QRectF(body.right() - w * 0.2, body.center().y() - h * 0.04, w * 0.24,
-                               h * 0.5));
-        p.drawPath(path.simplified());
-        stick(QPointF(body.left() + w * 0.13, body.top() + h * 0.15), w * 0.065);
-        const QPointF main(body.right() - w * 0.14, body.top() + h * 0.16);
-        p.drawEllipse(main, w * 0.045, w * 0.045);
-        p.drawEllipse(main + QPointF(-w * 0.075, h * 0.07), w * 0.022, w * 0.022);
-        p.drawEllipse(main + QPointF(w * 0.06, -h * 0.07), w * 0.025, w * 0.02);
-        p.drawEllipse(main + QPointF(-w * 0.02, -h * 0.1), w * 0.025, w * 0.02);
-        p.drawEllipse(QPointF(body.right() - w * 0.22, body.bottom() - h * 0.02), w * 0.04,
-                      w * 0.04);
-        dpad(QPointF(body.left() + w * 0.22, body.bottom() - h * 0.02), w * 0.022);
+        // A round body with two round grips; a big main button with three small ones around
+        // it, a small second stick.
+        QPainterPath body;
+        body.addRoundedRect(QRectF(22, 14, 56, 26), 13, 13);
+        body = body.united(rotated_ellipse(QPointF(28, 42), 9, 12, 15));
+        body = body.united(rotated_ellipse(QPointF(72, 42), 9, 12, -15));
+        p.drawPath(body.simplified());
+        stick(QPointF(34, 24), 6);
+        dot(QPointF(66, 25), 4.5);
+        dot(QPointF(59.5, 29.5), 2);
+        dot(QPointF(72.5, 20.5), 2);
+        dot(QPointF(62, 18.5), 2);
+        stick(QPointF(55, 33.5), 3.2);
+        dpad(QPointF(42, 34), 2.4);
+        dot(QPointF(50, 24), 1.5);
         break;
     }
     case Settings::ControllerType::ProController: {
-        // A wide body with long grips, offset sticks and a cross pad.
-        QPainterPath path;
-        const QRectF body(c.x() - w * 0.36, c.y() - h * 0.3, w * 0.72, h * 0.44);
-        path.addRoundedRect(body, h * 0.16, h * 0.16);
-        QPainterPath grips;
-        grips.moveTo(body.left() + w * 0.04, body.bottom() - h * 0.06);
-        grips.quadTo(body.left() - w * 0.04, body.bottom() + h * 0.3, body.left() + w * 0.1,
-                     body.bottom() + h * 0.32);
-        grips.quadTo(body.left() + w * 0.2, body.bottom() + h * 0.3, body.left() + w * 0.26,
-                     body.bottom() - h * 0.02);
-        grips.moveTo(body.right() - w * 0.04, body.bottom() - h * 0.06);
-        grips.quadTo(body.right() + w * 0.04, body.bottom() + h * 0.3, body.right() - w * 0.1,
-                     body.bottom() + h * 0.32);
-        grips.quadTo(body.right() - w * 0.2, body.bottom() + h * 0.3, body.right() - w * 0.26,
-                     body.bottom() - h * 0.02);
-        p.drawPath(path);
-        p.drawPath(grips);
-        stick(QPointF(body.left() + w * 0.13, body.top() + h * 0.15), w * 0.055);
-        dpad(QPointF(body.left() + w * 0.25, body.bottom() - h * 0.1), w * 0.02);
-        stick(QPointF(body.right() - w * 0.25, body.bottom() - h * 0.1), w * 0.05);
-        face(QPointF(body.right() - w * 0.12, body.top() + h * 0.15), w * 0.022);
+        // A wide body flowing into two grips; sticks offset, a cross pad and four buttons.
+        QPainterPath body;
+        body.addRoundedRect(QRectF(20, 10, 60, 30), 13, 13);
+        body = body.united(rotated_ellipse(QPointF(28, 40), 9, 13, 20));
+        body = body.united(rotated_ellipse(QPointF(72, 40), 9, 13, -20));
+        p.drawPath(body.simplified());
+        stick(QPointF(33, 21), 6);
+        face(QPointF(67, 22), 3.6);
+        dpad(QPointF(42, 32), 2.8);
+        stick(QPointF(58, 32), 5);
+        dot(QPointF(44, 16.5), 1.5);
+        dot(QPointF(56, 16.5), 1.5);
         break;
     }
     default: {
-        // Any other gamepad: a compact body with two sticks side by side.
-        QPainterPath path;
-        const QRectF body(c.x() - w * 0.3, c.y() - h * 0.26, w * 0.6, h * 0.42);
-        path.addRoundedRect(body, h * 0.2, h * 0.2);
-        path.addEllipse(QRectF(body.left() - w * 0.05, body.center().y() - h * 0.06, w * 0.2,
-                               h * 0.42));
-        path.addEllipse(QRectF(body.right() - w * 0.15, body.center().y() - h * 0.06, w * 0.2,
-                               h * 0.42));
-        p.drawPath(path.simplified());
-        dpad(QPointF(body.left() + w * 0.1, body.top() + h * 0.14), w * 0.02);
-        face(QPointF(body.right() - w * 0.1, body.top() + h * 0.14), w * 0.02);
-        stick(QPointF(body.left() + w * 0.2, body.bottom() - h * 0.06), w * 0.045);
-        stick(QPointF(body.right() - w * 0.2, body.bottom() - h * 0.06), w * 0.045);
+        // Any other pad: a rounded bar with round ends, a cross pad, four buttons and two small
+        // keys in the middle.
+        QPainterPath body;
+        body.addEllipse(QPointF(30, 32), 16, 16);
+        body.addEllipse(QPointF(70, 32), 16, 16);
+        body.addRect(QRectF(30, 18, 40, 28));
+        p.drawPath(body.simplified());
+        dpad(QPointF(30, 32), 3.2);
+        face(QPointF(70, 32), 3.6);
+        p.drawRoundedRect(QRectF(42, 34.8, 6, 2.4), 1.2, 1.2);
+        p.drawRoundedRect(QRectF(52, 34.8, 6, 2.4), 1.2, 1.2);
         break;
     }
     }

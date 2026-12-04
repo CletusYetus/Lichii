@@ -7,6 +7,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QKeyEvent>
@@ -63,18 +64,36 @@ QImage DefaultAvatar(int size) {
     return image;
 }
 
+namespace {
+// Pictures already read and scaled, so the home doesn't read the file every frame.
+QHash<QString, QImage>& AvatarCache() {
+    static QHash<QString, QImage> cache;
+    return cache;
+}
+} // namespace
+
 QImage Avatar(const Common::UUID& uuid, int size) {
-    QImage image(AvatarFile(uuid));
-    if (image.isNull()) {
-        return DefaultAvatar(size);
+    const QString key = QStringLiteral("%1:%2").arg(QString::fromStdString(uuid.FormattedString()))
+                            .arg(size);
+    if (const auto it = AvatarCache().constFind(key); it != AvatarCache().cend()) {
+        return *it;
     }
-    return image.scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    QImage image(AvatarFile(uuid));
+    image = image.isNull()
+                ? DefaultAvatar(size)
+                : image.scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    if (AvatarCache().size() > 64) {
+        AvatarCache().clear();
+    }
+    AvatarCache().insert(key, image);
+    return image;
 }
 
 bool SaveAvatar(const Common::UUID& uuid, const QImage& source) {
     if (source.isNull()) {
         return false;
     }
+    AvatarCache().clear();
     // The middle square, so faces aren't squashed.
     const int side = std::min(source.width(), source.height());
     const QImage square =

@@ -183,6 +183,8 @@ private:
     // Fills the last page with blank tiles (empty places that can be moved, shaken, walk off
     // and fall off like games) and numbers them.
     void PadBlanks();
+    // A click (or a hover) on the logo shakes it; three clicks in a row make it fall.
+    void PokeLogo(bool click);
     void AnticTransform(const QRectF& r, qint64 now, QTransform& transform, qreal& legs,
                         qreal& stride) const;
     int PageCount() const;
@@ -253,6 +255,10 @@ private:
     HoldSource hold_source = HoldSource::None;
     Antic antic;
     QString missing_path; // The tile that walked or fell off, until its page is left.
+    qint64 logo_shake_start = -1000000;
+    qint64 last_logo_click = -1000000;
+    int logo_clicks = 0;
+    bool logo_hovered = false;
     // In the header: 0 the user button, 1 the Discord button.
     int top_selected = 1;
     Core::HID::HIDCore& hid_core;

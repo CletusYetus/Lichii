@@ -108,20 +108,25 @@ QString PathKey(const QString& path) {
     return QDir::cleanPath(QDir::fromNativeSeparators(path)).toCaseFolded();
 }
 
+// Fills rect with the picture, cropped to its shape; scaled once and kept in the picture cache.
 void PaintCover(QPainter& p, const QRectF& rect, const QPixmap& image) {
-    const QSizeF scaled = QSizeF(image.size()).scaled(rect.size(), Qt::KeepAspectRatioByExpanding);
-    const QRectF target(rect.center().x() - scaled.width() / 2,
-                        rect.center().y() - scaled.height() / 2, scaled.width(), scaled.height());
     p.setRenderHint(QPainter::SmoothPixmapTransform);
-    p.drawPixmap(target, image, QRectF(image.rect()));
+    // The converted picture is cached by the pixmap's key, so it isn't converted every frame.
+    const QString key = QStringLiteral("chsrc:%1").arg(image.cacheKey());
+    static QHash<QString, QImage> converted;
+    auto it = converted.find(key);
+    if (it == converted.end()) {
+        if (converted.size() > 512) {
+            converted.clear();
+        }
+        it = converted.insert(key, image.toImage());
+    }
+    Theme::PaintCached(p, rect, *it);
 }
 
 void PaintCover(QPainter& p, const QRectF& rect, const QImage& image) {
-    const QSizeF scaled = QSizeF(image.size()).scaled(rect.size(), Qt::KeepAspectRatioByExpanding);
-    const QRectF target(rect.center().x() - scaled.width() / 2,
-                        rect.center().y() - scaled.height() / 2, scaled.width(), scaled.height());
     p.setRenderHint(QPainter::SmoothPixmapTransform);
-    p.drawImage(target, image);
+    Theme::PaintCached(p, rect, image);
 }
 
 // Draws a game's tile picture into rect: the same icon the Lichii library shows, on a blurred wash
@@ -412,6 +417,7 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
     music_timer.setSingleShot(true);
     music_timer.setInterval(700);
     connect(&music_timer, &QTimer::timeout, this, &Home::PlayChosenMusic);
+    Theme::ApplyCacheLimit();
     hold_timer.setSingleShot(true);
     hold_timer.setInterval(550);
     connect(&hold_timer, &QTimer::timeout, this, [this] {
@@ -1129,6 +1135,10 @@ bool Home::event(QEvent* event) {
         Quiet();
         // The music settings or a game's music may have changed there, and the colours.
         Music::Refresh();
+        Theme::ApplyCacheLimit();
+        if (isVisible()) {
+            Art::Player::Instance().SetActive(UISettings::values.channel_animated_art.GetValue());
+        }
         update();
     }
     // Escape belongs to the open banner or panel, not to leaving full screen.
@@ -1441,6 +1451,13 @@ void Home::mouseMoveEvent(QMouseEvent* event) {
     } else {
         over = false;
     }
+    // The logo shakes when the pointer comes onto it.
+    const bool on_logo = LogoRect().adjusted(-8, -8, 8, 8).contains(pos);
+    if (on_logo && !logo_hovered) {
+        PokeLogo(false);
+    }
+    logo_hovered = on_logo;
+    over = over || on_logo;
     setCursor(over ? Qt::PointingHandCursor : Qt::ArrowCursor);
     NoteFocus();
     update();
@@ -1465,6 +1482,10 @@ void Home::mousePressEvent(QMouseEvent* event) {
         } else if (tile != 0) {
             StopEditing();
         }
+        return;
+    }
+    if (LogoRect().adjusted(-8, -8, 8, 8).contains(pos)) {
+        PokeLogo(true);
         return;
     }
     if (const int tile = TileAt(pos); tile >= 0) {
@@ -1641,6 +1662,31 @@ bool Home::IsGone(int index) const {
             antic.path == path);
 }
 
+void Home::PokeLogo(bool click) {
+    const qint64 now = effect_clock.elapsed();
+    if (antic.kind == Antic::Kind::LogoFall) {
+        return; // It is already falling.
+    }
+    if (click) {
+        logo_clicks = now - last_logo_click < 1200 ? logo_clicks + 1 : 1;
+        last_logo_click = now;
+        Sounds::Click();
+        if (logo_clicks >= 3) {
+            // Third click: it falls like an apple and floats back.
+            logo_clicks = 0;
+            antic = {};
+            antic.kind = Antic::Kind::LogoFall;
+            antic.start = now;
+            effect_timer.setInterval(Theme::FrameMs());
+            update();
+            return;
+        }
+    }
+    logo_shake_start = now;
+    effect_timer.setInterval(Theme::FrameMs());
+    update();
+}
+
 void Home::PadBlanks() {
     const QString keep = selected >= 0 && selected < tiles.size() ? tiles[selected].path : QString{};
     while (!tiles.isEmpty() && IsBlank(tiles.back())) {
@@ -1789,7 +1835,7 @@ void Home::StartAntic(qint64 now, bool at_will) {
         break;
     }
     }
-    effect_timer.setInterval(33);
+    effect_timer.setInterval(Theme::FrameMs());
     update();
 }
 
@@ -1956,7 +2002,8 @@ void Home::CheckPlayerOne(bool startup) {
 void Home::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
     CheckPlayerOne(true);
-    Art::Player::Instance().SetActive(true);
+    // Moving pictures play only when Settings allows them.
+    Art::Player::Instance().SetActive(UISettings::values.channel_animated_art.GetValue());
     // The order follows the last played games, which change while the home is hidden.
     ScheduleRebuild();
     UpdateWindowChrome();
@@ -2015,15 +2062,22 @@ void Home::TickEffects() {
             any_active = true;
         }
     }
-    if (editing) {
-        any_active = true; // The tiles shake.
+    if (editing || now - logo_shake_start < 600) {
+        any_active = true; // The tiles or the logo shake.
     }
+    const bool birthday = Theme::Birthday();
+    if (birthday && isVisible() && !HasOverlay()) {
+        any_active = true; // The tiles dance.
+    }
+    const bool random_effects = UISettings::values.channel_effects.GetValue();
     if (next_effect_at < 0) {
         next_effect_at = now + EffectEvery;
     }
     if (now >= next_effect_at) {
         next_effect_at = now + EffectEvery;
-        if (!any_active && isVisible() && !HasOverlay() &&
+        if (!random_effects) {
+            // Settings turned the random effects off.
+        } else if (!any_active && isVisible() && !HasOverlay() &&
             slide.state() != QAbstractAnimation::Running &&
             QRandomGenerator::global()->bounded(100) < 26) {
             // Now and then an antic instead of a TV effect.
@@ -2055,7 +2109,7 @@ void Home::TickEffects() {
         }
     }
     // Repaint smoothly only while something moves; otherwise just look in now and then.
-    const int interval = any_active ? 33 : 250;
+    const int interval = any_active ? Theme::FrameMs() : 250;
     if (effect_timer.interval() != interval) {
         effect_timer.setInterval(interval);
     }
@@ -2140,15 +2194,34 @@ void Home::paintEvent(QPaintEvent*) {
         // While the startup animation runs, its own logo flies into this place; a falling logo
         // is drawn last, over everything.
         if (!intro_page && antic.kind != Antic::Kind::LogoFall) {
+            static const QIcon lichii_icon(QStringLiteral(":/img/lichii.ico"));
+            p.save();
+            if (const qint64 shaken = now - logo_shake_start; shaken >= 0 && shaken < 600) {
+                // A quick wobble that dies away.
+                const qreal fade = 1.0 - shaken / 600.0;
+                p.translate(logo.center());
+                p.rotate(14 * std::sin(shaken * 0.045) * fade);
+                p.translate(-logo.center());
+            }
             p.drawPixmap(logo.toRect(),
-                         QIcon(QStringLiteral(":/img/lichii.ico"))
-                             .pixmap(QSize(int(logo_size), int(logo_size)),
-                                     devicePixelRatioF() * Canvas::Scale(this)));
+                         lichii_icon.pixmap(QSize(int(logo_size), int(logo_size)),
+                                            devicePixelRatioF() * Canvas::Scale(this)));
+            p.restore();
         }
         p.setPen(Theme::Ink());
         p.setFont(Theme::DisplayFont(29));
         p.drawText(QRectF(logo.right() + 12, logo.center().y() - 26, 260, 52),
                    Qt::AlignLeft | Qt::AlignVCenter, tr("Lichii"));
+        if (Theme::Birthday()) {
+            const qreal title_w = p.fontMetrics().horizontalAdvance(tr("Lichii"));
+            const QString wish = tr("Happy birthday!");
+            p.setFont(Theme::Font(20, 750));
+            const qreal wish_w = p.fontMetrics().horizontalAdvance(wish) + 32;
+            const QRectF pill(logo.right() + 12 + title_w + 20, logo.center().y() - 19, wish_w, 38);
+            Theme::PaintGlass(p, pill, 19, Theme::Glass(), Theme::Focus(), 2.5);
+            p.setPen(Theme::Ink());
+            p.drawText(pill, Qt::AlignCenter, wish);
+        }
 
         const QRectF discord = DiscordRect();
         const bool focus = zone == Zone::Top && top_selected == 1 && !HasOverlay();
@@ -2270,6 +2343,13 @@ void Home::paintEvent(QPaintEvent*) {
             selected_rect = r;
         }
         QTransform transform;
+        if (Theme::Birthday() && !editing) {
+            // Birthday: every tile sways side to side together, tilting from its base.
+            const QPointF base(r.center().x(), r.bottom());
+            transform.translate(base.x(), base.y());
+            transform.rotate(4.0 * std::sin(now * 2 * std::numbers::pi / 1800.0));
+            transform.translate(-base.x(), -base.y());
+        }
         if (editing && index != 0) {
             const QPointF c = r.center();
             if (carrying && index == selected) {

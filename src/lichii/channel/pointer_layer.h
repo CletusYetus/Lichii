@@ -75,6 +75,10 @@ private:
         qint64 last_motion = 0;
         int nav_key = 0;       // Direction held on a directly read pad, for key repeat.
         qint64 nav_next = 0;   // When that direction repeats.
+        // The d-pad or stick moved the menu: the gyro pointer is off until neither has been
+        // used for 5 seconds and the controller is turned again.
+        bool gyro_off = false;
+        qint64 last_nav_input = -1000000;
     };
 
     void SetActive(bool active);

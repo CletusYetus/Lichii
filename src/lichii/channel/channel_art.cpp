@@ -393,11 +393,8 @@ void PaintBackdrop(QPainter& painter, const QRectF& area) {
         Theme::PaintBackdrop(painter, area);
     }
     painter.setOpacity(opacity);
-    const QSizeF scaled = QSizeF(image.size()).scaled(area.size(), Qt::KeepAspectRatioByExpanding);
-    painter.drawImage(QRectF(area.center().x() - scaled.width() / 2,
-                             area.center().y() - scaled.height() / 2, scaled.width(),
-                             scaled.height()),
-                      image);
+    // Scaled to the window once, not every frame.
+    Theme::PaintCached(painter, area, image);
     painter.setOpacity(1.0);
     // A wash over the picture so the tiles and text stay easy to read.
     QLinearGradient wash(area.topLeft(), area.bottomLeft());

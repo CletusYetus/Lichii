@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <tuple>
 
 #include <QColor>
@@ -13,7 +15,10 @@
 
 #include <string>
 
+#include <QDate>
 #include <QFont>
+#include <QPixmap>
+#include <QPixmapCache>
 
 #include "lichii/channel/channel_art.h"
 #include "lichii/spotlight/theme.h"
@@ -109,6 +114,60 @@ inline QColor Focus() {
         return *highlight;
     }
     return DefaultFocus();
+}
+
+// Milliseconds per frame for Channel animations (Settings > Menu frame rate).
+inline int FrameMs() {
+    return 1000 / std::clamp(UISettings::values.channel_fps.GetValue(), 20, 144);
+}
+
+// Applies the picture memory setting to the shared cache of scaled pictures.
+inline void ApplyCacheLimit() {
+    QPixmapCache::setCacheLimit(
+        std::clamp(UISettings::values.channel_cache_mb.GetValue(), 16, 1024) * 1024);
+}
+
+// True on the player's birthday (Settings > Birthday).
+inline bool Birthday() {
+    const QDate day = QDate::fromString(
+        QStringLiteral("2000-") + QString::fromStdString(UISettings::values.channel_birthday.GetValue()),
+        QStringLiteral("yyyy-MM-dd"));
+    if (!day.isValid()) {
+        return false;
+    }
+    const QDate today = QDate::currentDate();
+    if (day.month() == 2 && day.day() == 29 && !QDate::isLeapYear(today.year())) {
+        return today.month() == 2 && today.day() == 28;
+    }
+    return today.month() == day.month() && today.day() == day.day();
+}
+
+// Draws `image` filling `rect` (cropped to its shape), from a copy scaled once to the size it
+// shows at and kept in the picture cache, so big art isn't scaled again every frame.
+inline void PaintCached(QPainter& painter, const QRectF& rect, const QImage& image) {
+    if (image.isNull() || rect.isEmpty()) {
+        return;
+    }
+    const QTransform world = painter.worldTransform();
+    const qreal zoom = std::sqrt(std::abs(world.determinant()));
+    const qreal dpr = painter.device() != nullptr ? painter.device()->devicePixelRatioF() : 1.0;
+    const QSize pixels = (rect.size() * zoom * dpr).toSize().expandedTo(QSize(1, 1));
+    const QString key = QStringLiteral("chcover:%1:%2x%3")
+                            .arg(image.cacheKey())
+                            .arg(pixels.width())
+                            .arg(pixels.height());
+    QPixmap scaled;
+    if (!QPixmapCache::find(key, &scaled)) {
+        const QImage fitted =
+            image.scaled(pixels, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        // The middle part, the size of the target.
+        const QImage cropped = fitted.copy((fitted.width() - pixels.width()) / 2,
+                                           (fitted.height() - pixels.height()) / 2,
+                                           pixels.width(), pixels.height());
+        scaled = QPixmap::fromImage(cropped);
+        QPixmapCache::insert(key, scaled);
+    }
+    painter.drawPixmap(rect, scaled, QRectF(scaled.rect()));
 }
 
 // The Channel pages' text font: the one uploaded in Settings, else Lichii's own.

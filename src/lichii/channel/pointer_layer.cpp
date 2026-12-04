@@ -23,6 +23,10 @@ namespace Channel {
 namespace {
 
 constexpr int PollMs = 8;
+constexpr qint64 GyroRestMs = 5000;
+// Turning this fast (turns per second) brings the gyro pointer back after the rest.
+constexpr float GyroWakeTurns = 0.12f;
+constexpr float MenuStick = 0.5f;
 constexpr qint64 HideAfterMs = 8000;
 constexpr qint64 RecentreHoldMs = 500;
 constexpr std::size_t TrailLength = 10;
@@ -98,6 +102,8 @@ void PointerLayer::SetActive(bool new_active) {
         last_poll = clock.elapsed();
         pads->Refresh();
         pad_refresh.start();
+        // As often as the menu frame rate asks, but never slower than 30 times a second.
+        poll_timer.setInterval(std::clamp(Theme::FrameMs(), PollMs, 33));
         poll_timer.start();
     } else {
         poll_timer.stop();
@@ -367,6 +373,32 @@ void PointerLayer::Poll() {
         }
         navigate();
 
+        // Moving the menu with the d-pad or the stick turns the gyro pointer off; it comes back
+        // when neither has been touched for 5 seconds and the controller is turned.
+        const bool dpad_used = (buttons & (DUp | DDown | DLeft | DRight)) != 0;
+        const bool stick_used = (i == 0 || in.direct) &&
+                                (std::abs(in.left_x) > MenuStick || std::abs(in.left_y) > MenuStick);
+        if (dpad_used || stick_used) {
+            player.last_nav_input = now;
+            player.gyro_off = true;
+            if (player.visible) {
+                player.visible = false;
+                player.trail.clear();
+                repaint = true;
+            }
+        }
+        float yaw = in.yaw;
+        float pitch = in.pitch;
+        if (player.gyro_off) {
+            const bool turning = std::abs(in.yaw) + std::abs(in.pitch) > GyroWakeTurns;
+            if (now - player.last_nav_input >= GyroRestMs && turning) {
+                player.gyro_off = false;
+            } else {
+                yaw = 0;
+                pitch = 0;
+            }
+        }
+
         // Gyro: yaw turns the pointer left and right, pitch moves it up and down.
         if (in.gyro_seen) {
             player.seen_gyro = true;
@@ -380,7 +412,7 @@ void PointerLayer::Poll() {
             stick_y = in.left_y;
         }
         const auto step = Pointer::Advance(player.position, player.velocity, player.seen_gyro,
-                                           in.yaw * TurnsToRadians, in.pitch * TurnsToRadians,
+                                           yaw * TurnsToRadians, pitch * TurnsToRadians,
                                            stick_x, stick_y, dt, w, h);
         const float moved = std::abs(step.position.x - player.position.x) +
                             std::abs(step.position.y - player.position.y);

@@ -15,6 +15,7 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QDateEdit>
 #include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -1196,6 +1197,83 @@ void ConfigureDialog::BuildArtwork(int category) {
     SettingsPage::AddRow(look, tr("Menu font"),
                          tr("Channel: the lettering of every page (TTF or OTF file)"),
                          QStringLiteral("text-aa"), Color::Accent(), font_control);
+
+    // The player's birthday: on that day the Channel home wishes them a happy birthday.
+    channel_birthday = new QDateEdit(this);
+    channel_birthday->setDisplayFormat(QStringLiteral("d MMMM"));
+    channel_birthday->setCalendarPopup(true);
+    {
+        // Year 2000 so 29 February can be picked.
+        QDate day = QDate::fromString(
+            QStringLiteral("2000-") +
+                QString::fromStdString(UISettings::values.channel_birthday.GetValue()),
+            QStringLiteral("yyyy-MM-dd"));
+        if (!day.isValid()) {
+            day = QDate(2000, 12, 4);
+        }
+        channel_birthday->setDateRange(QDate(2000, 1, 1), QDate(2000, 12, 31));
+        channel_birthday->setDate(day);
+    }
+    SettingsPage::AddRow(look, tr("Birthday"),
+                         tr("Channel: on this day the home says Happy birthday! and the tiles "
+                            "dance"),
+                         QStringLiteral("star"), Color::Accent(), channel_birthday);
+
+    // Performance: how smooth the animations are, and how much they cost.
+    auto* performance = settings_page->AddSection(category, tr("Channel performance"));
+    const auto add_slider_row = [this, performance](QSlider*& slider, int low, int high, int step,
+                                                   int value, const QString& unit,
+                                                   const QString& title, const QString& hint,
+                                                   const QString& icon) {
+        slider = new QSlider(Qt::Horizontal, this);
+        slider->hide();
+        slider->setRange(low, high);
+        slider->setSingleStep(step);
+        slider->setPageStep(step);
+        slider->setValue(std::clamp(value, low, high));
+        auto* shown = SettingsPage::Text({}, 13, 600);
+        shown->setMinimumWidth(70);
+        shown->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        const auto show = [shown, unit](int v) {
+            shown->setText(QStringLiteral("%1 %2").arg(v).arg(unit));
+        };
+        show(slider->value());
+        connect(slider, &QSlider::valueChanged, this, show);
+        auto* control = new QWidget;
+        control->setProperty("spotlightTransparent", true);
+        auto* row = new QHBoxLayout(control);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(6);
+        row->addWidget(SettingsPage::BindSlider(slider));
+        row->addWidget(shown);
+        SettingsPage::AddRow(performance, title, hint, icon, Color::Accent(), control);
+    };
+    add_slider_row(channel_fps, 30, 120, 10, UISettings::values.channel_fps.GetValue(),
+                   tr("fps"), tr("Menu frame rate"),
+                   tr("Channel: how smoothly tiles, pointers and effects move. Lower uses less "
+                      "power"),
+                   QStringLiteral("timer"));
+    add_slider_row(channel_cache_mb, 32, 512, 32, UISettings::values.channel_cache_mb.GetValue(),
+                   tr("MB"), tr("Picture memory"),
+                   tr("Channel: memory kept for ready-scaled pictures. More scrolls faster, less "
+                      "uses less RAM"),
+                   QStringLiteral("memory"));
+    channel_animated_art = new QCheckBox(this);
+    channel_animated_art->hide();
+    channel_animated_art->setChecked(UISettings::values.channel_animated_art.GetValue());
+    SettingsPage::AddRow(performance, tr("Moving pictures"),
+                         tr("Channel: GIF icons, banners and backgrounds play. Off shows their "
+                            "first frame"),
+                         QStringLiteral("film-strip"), Color::Accent(),
+                         SettingsPage::BindToggle(channel_animated_art));
+    channel_effects = new QCheckBox(this);
+    channel_effects->hide();
+    channel_effects->setChecked(UISettings::values.channel_effects.GetValue());
+    SettingsPage::AddRow(performance, tr("Random tile effects"),
+                         tr("Channel: now and then a tile flickers, walks off or falls. P still "
+                            "starts one"),
+                         QStringLiteral("magic-wand"), Color::Accent(),
+                         SettingsPage::BindToggle(channel_effects));
     const auto refresh_background = [background_preview, remove_background] {
         const QImage image = Channel::Art::Player::Instance().Background();
         background_preview->setPixmap(ArtworkPreview(image, background_preview->size(),
@@ -1280,6 +1358,22 @@ void ConfigureDialog::ApplyConfiguration() {
     }
     if (channel_background_opacity != nullptr) {
         UISettings::values.channel_background_opacity = channel_background_opacity->value();
+    }
+    if (channel_birthday != nullptr) {
+        UISettings::values.channel_birthday =
+            channel_birthday->date().toString(QStringLiteral("MM-dd")).toStdString();
+    }
+    if (channel_fps != nullptr) {
+        UISettings::values.channel_fps = channel_fps->value();
+    }
+    if (channel_cache_mb != nullptr) {
+        UISettings::values.channel_cache_mb = channel_cache_mb->value();
+    }
+    if (channel_animated_art != nullptr) {
+        UISettings::values.channel_animated_art = channel_animated_art->isChecked();
+    }
+    if (channel_effects != nullptr) {
+        UISettings::values.channel_effects = channel_effects->isChecked();
     }
     if (channel_colors_shown) {
         UISettings::values.channel_menu_color = channel_menu_color.toStdString();
