@@ -9,7 +9,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QMessageBox>
 #include <QMovie>
+#include <QPushButton>
 #include <QPainter>
 
 #include "common/fs/path_util.h"
@@ -106,6 +108,45 @@ bool IsAnimated(const QString& path) {
 
 QString Filter() {
     return QObject::tr("Images (*.png *.jpg *.jpeg *.bmp *.webp *.gif);;All Files (*)");
+}
+
+bool ConfirmLarge(QWidget* parent, const QString& path) {
+    constexpr qint64 MaxBytes = 8LL * 1024 * 1024;
+    constexpr int Wide = 3840;
+    constexpr int Tall = 2160;
+    const qint64 bytes = QFileInfo(path).size();
+    QImageReader reader(path);
+    reader.setDecideFormatFromContent(true);
+    const QSize size = reader.size();
+    // 4K either way round: a tall picture counts the same as a wide one.
+    const int longer = size.isValid() ? std::max(size.width(), size.height()) : 0;
+    const int shorter = size.isValid() ? std::min(size.width(), size.height()) : 0;
+    const bool big_file = bytes > MaxBytes;
+    const bool big_picture = longer > Wide || shorter > Tall;
+    if (!big_file && !big_picture) {
+        return true;
+    }
+    QStringList reasons;
+    if (big_file) {
+        reasons << QObject::tr("%1 MB (over 8 MB)").arg(bytes / (1024.0 * 1024.0), 0, 'f', 1);
+    }
+    if (big_picture) {
+        reasons << QObject::tr("%1 x %2 pixels (bigger than 4K)")
+                       .arg(size.width())
+                       .arg(size.height());
+    }
+    QMessageBox box(parent);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(QObject::tr("Large Image"));
+    box.setText(QObject::tr("This picture is large: %1.").arg(reasons.join(QObject::tr(", "))));
+    box.setInformativeText(QObject::tr("Large pictures take longer to load and use more memory. "
+                                       "Lichii scales it down when saving it. Continue?"));
+    auto* go_on = box.addButton(QObject::tr("Continue"), QMessageBox::AcceptRole);
+    auto* back = box.addButton(QObject::tr("Back"), QMessageBox::RejectRole);
+    box.setDefaultButton(back);
+    box.setEscapeButton(back);
+    box.exec();
+    return box.clickedButton() == go_on;
 }
 
 QString AnimatedPath(u64 program_id, Slot slot) {

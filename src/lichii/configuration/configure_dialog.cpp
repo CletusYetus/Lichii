@@ -993,7 +993,7 @@ void ConfigureDialog::BuildArtwork(int category) {
     connect(choose_icon, &QAbstractButton::clicked, block, [this, current, refresh, pick_file] {
         const u64 id = current().first;
         const QString path = pick_file(tr("Select Game Icon"));
-        if (id == 0 || path.isEmpty()) {
+        if (id == 0 || path.isEmpty() || !Channel::Art::ConfirmLarge(this, path)) {
             return;
         }
         // Any size works; a GIF also moves on the Channel tiles, its first frame shows elsewhere.
@@ -1022,7 +1022,7 @@ void ConfigureDialog::BuildArtwork(int category) {
     connect(choose_banner, &QAbstractButton::clicked, block, [this, current, refresh, pick_file] {
         const u64 id = current().first;
         const QString path = pick_file(tr("Select Banner"));
-        if (id == 0 || path.isEmpty()) {
+        if (id == 0 || path.isEmpty() || !Channel::Art::ConfirmLarge(this, path)) {
             return;
         }
         const bool moving = Channel::Art::IsAnimated(path);
@@ -1081,7 +1081,7 @@ void ConfigureDialog::BuildArtwork(int category) {
     connect(choose_background, &QAbstractButton::clicked, background_block,
             [this, pick_file, refresh_background] {
                 const QString path = pick_file(tr("Select Channel Background"));
-                if (path.isEmpty()) {
+                if (path.isEmpty() || !Channel::Art::ConfirmLarge(this, path)) {
                     return;
                 }
                 if (Channel::Art::Load(path, {64, 64}).isNull() ||

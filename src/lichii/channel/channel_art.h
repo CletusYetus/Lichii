@@ -14,6 +14,7 @@
 
 class QMovie;
 class QPainter;
+class QWidget;
 class QRectF;
 
 // Pictures for the Channel pages beyond the library's own: moving icons and banners (GIF or
@@ -28,6 +29,9 @@ QImage Load(const QString& path, QSize fit);
 bool IsAnimated(const QString& path);
 // The file dialog filter for pictures, GIFs included.
 QString Filter();
+// For a picture over 8 MiB or bigger than 4K (3840 x 2160), asks whether to go on with it.
+// True to continue (and for any smaller picture), false when Back is pressed.
+bool ConfirmLarge(QWidget* parent, const QString& path);
 
 // The moving picture saved for a game, or an empty string.
 QString AnimatedPath(u64 program_id, Slot slot);

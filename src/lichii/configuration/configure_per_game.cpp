@@ -1457,7 +1457,7 @@ void ConfigurePerGame::BuildArtworkPage(int category) {
         const QString selected = QtCommon::Frontend::GetOpenFileName(
             tr("Select Banner"), QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
             Channel::Art::Filter());
-        if (selected.isEmpty()) {
+        if (selected.isEmpty() || !Channel::Art::ConfirmLarge(this, selected)) {
             return;
         }
         const bool moving = Channel::Art::IsAnimated(selected);
@@ -2227,7 +2227,7 @@ void ConfigurePerGame::OnUploadNupIcon() {
     const QString selected = QtCommon::Frontend::GetOpenFileName(
         tr("Select Game Icon"), default_dir,
         Channel::Art::Filter());
-    if (selected.isEmpty()) {
+    if (selected.isEmpty() || !Channel::Art::ConfirmLarge(this, selected)) {
         return;
     }
     // Any size works; a GIF also moves on the Channel tiles.
