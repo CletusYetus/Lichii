@@ -29,6 +29,11 @@
 #include "frontend_common/play_time_manager.h"
 #include "lichii/channel/channel_art.h"
 #include "lichii/channel/channel_theme.h"
+#include "common/param_package.h"
+#include "common/settings.h"
+#include "hid_core/frontend/emulated_controller.h"
+#include "hid_core/hid_core.h"
+#include "input_common/main.h"
 #include "lichii/channel/controllers_page.h"
 #include "lichii/channel/dialog_keys.h"
 #include "lichii/channel/home.h"
@@ -385,6 +390,10 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
     controls_bar->AddWindowControls(controls_row);
     drag_bar->hide();
     controls_bar->hide();
+
+    pad_watch.setInterval(1500);
+    connect(&pad_watch, &QTimer::timeout, this, [this] { CheckPlayerOne(false); });
+    pad_watch.start();
 
     effect_clock.start();
     connect(&effect_timer, &QTimer::timeout, this, &Home::TickEffects);
@@ -760,10 +769,26 @@ void Home::ShowBanner(const QString& path) {
     }
 }
 
+constexpr qint64 QuietMs = 400;
+
+static bool IsActivation(const QKeyEvent* event) {
+    return event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter ||
+           event->key() == Qt::Key_Space;
+}
+
+void Home::Quiet() {
+    quiet.start();
+}
+
+bool Home::Quieted() const {
+    return quiet.isValid() && quiet.elapsed() < QuietMs;
+}
+
 void Home::CloseBanner() {
     if (banner) {
         banner->deleteLater();
         banner = nullptr;
+        Quiet();
     }
     setFocus(Qt::OtherFocusReason);
     update();
@@ -782,6 +807,7 @@ void Home::ShowControllers() {
     connect(controllers, &ControllersPage::Closed, this, [this] {
         controllers->deleteLater();
         controllers = nullptr;
+        Quiet();
         if (banner) {
             banner->setFocus(Qt::OtherFocusReason);
         } else {
@@ -803,6 +829,7 @@ void Home::ShowMultiplayer(QMenu* menu) {
     connect(multiplayer, &MultiplayerPanel::Closed, this, [this] {
         multiplayer->deleteLater();
         multiplayer = nullptr;
+        Quiet();
         setFocus(Qt::OtherFocusReason);
         update();
     });
@@ -859,6 +886,10 @@ void Home::OpenBanner(int index) {
 }
 
 bool Home::event(QEvent* event) {
+    if (event->type() == QEvent::WindowActivate) {
+        // Back from a settings window or another program: its last press stays there.
+        Quiet();
+    }
     // Escape belongs to the open banner or panel, not to leaving full screen.
     if (IsEscape(event) && HasOverlay()) {
         event->accept();
@@ -868,6 +899,10 @@ bool Home::event(QEvent* event) {
 }
 
 void Home::keyPressEvent(QKeyEvent* event) {
+    if (IsActivation(event) && Quieted()) {
+        event->accept();
+        return;
+    }
     const auto shape = Shape();
     const int count = static_cast<int>(tiles.size());
     const int page_size = Grid::PageSize(shape);
@@ -1047,7 +1082,7 @@ void Home::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void Home::mousePressEvent(QMouseEvent* event) {
-    if (event->button() != Qt::LeftButton) {
+    if (event->button() != Qt::LeftButton || Quieted()) {
         return;
     }
     const QPoint pos = event->position().toPoint();
@@ -1105,8 +1140,80 @@ void Home::hideEvent(QHideEvent* event) {
     Art::Player::Instance().SetActive(false);
 }
 
+void Home::CheckPlayerOne(bool startup) {
+    if (input_subsystem == nullptr || !isVisible() || controllers ||
+        (input_allowed && !input_allowed())) {
+        // Never while a game is in front; the Controllers page lets controllers join itself.
+        return;
+    }
+    std::vector<Common::ParamPackage> pads;
+    std::vector<std::string> keys;
+    for (const auto& device : input_subsystem->GetInputDevices()) {
+        const std::string engine = device.Get("engine", "");
+        if ((engine == "sdl" || engine == "joycon") && device.Has("guid")) {
+            pads.push_back(device);
+            keys.push_back(engine + '|' + device.Get("guid", "") + '|' +
+                           std::to_string(device.Get("port", 0)));
+        }
+    }
+    const bool changed = keys != pad_keys;
+    pad_keys = std::move(keys);
+    if (startup) {
+        if (player_one_checked) {
+            return;
+        }
+        player_one_checked = true;
+    } else if (!changed || !player_one_checked) {
+        return;
+    }
+
+    auto& players = Settings::values.players.GetValue();
+    const auto uses = [](const Settings::PlayerInput& player, const Common::ParamPackage& pad) {
+        const Common::ParamPackage a(player.buttons[Settings::NativeButton::A]);
+        return a.Get("engine", "") == pad.Get("engine", "") &&
+               a.Get("guid", "") == pad.Get("guid", "") && a.Get("port", 0) == pad.Get("port", 0);
+    };
+    const Common::ParamPackage* free_pad = nullptr;
+    for (const auto& pad : pads) {
+        const bool used = std::any_of(players.begin(), players.end(), [&](const auto& player) {
+            return player.connected && uses(player, pad);
+        });
+        if (!used) {
+            free_pad = &pad;
+            break;
+        }
+    }
+    const auto& one = players[0];
+    const std::string engine = Common::ParamPackage(one.buttons[Settings::NativeButton::A])
+                                   .Get("engine", "");
+    const bool on_pad = engine == "sdl" || engine == "joycon";
+    const bool pad_missing =
+        on_pad && std::none_of(pads.begin(), pads.end(),
+                               [&](const auto& pad) { return uses(one, pad); });
+    // Player 1 without a controller: none at all, the keyboard, or (when Lichii starts) a
+    // controller that isn't plugged in.
+    const bool empty = !one.connected || engine.empty() || (startup && pad_missing);
+    bool assigned = false;
+    if (empty || engine == "keyboard") {
+        if (free_pad != nullptr) {
+            assigned = ControllersPage::MapPad(0, free_pad->Serialize(), input_subsystem);
+        } else if (empty) {
+            ControllersPage::MapKeyboard(0);
+            assigned = true;
+        }
+    }
+    if (assigned) {
+        if (auto* controller = hid_core.GetEmulatedControllerByIndex(0)) {
+            controller->ReloadFromSettings();
+        }
+        emit ControllersChanged();
+        update();
+    }
+}
+
 void Home::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
+    CheckPlayerOne(true);
     Art::Player::Instance().SetActive(true);
     // The order follows the last played games, which change while the home is hidden.
     ScheduleRebuild();
@@ -1539,7 +1646,11 @@ void Banner::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
     case Qt::Key_Space:
-        Press(selected);
+        // The press that opened this page (or a second one bouncing in with it) doesn't start
+        // the game.
+        if (age.elapsed() >= QuietMs) {
+            Press(selected);
+        }
         break;
     case Qt::Key_Escape:
     case Qt::Key_Backspace:
@@ -1566,7 +1677,7 @@ void Banner::mouseMoveEvent(QMouseEvent* event) {
 
 void Banner::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
-        if (const int b = ButtonAt(event->position().toPoint()); b >= 0) {
+        if (const int b = ButtonAt(event->position().toPoint()); b >= 0 && age.elapsed() >= QuietMs) {
             Press(b);
         }
     } else if (event->button() == Qt::RightButton || event->button() == Qt::BackButton) {

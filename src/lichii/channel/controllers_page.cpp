@@ -280,6 +280,8 @@ ControllersPage::ControllersPage(Core::HID::HIDCore& hid_core_, InputCommon::Inp
     // Tells the pointer layer that controllers pressing a button here join rather than click.
     setProperty("channelJoining", true);
     clock.start();
+    // The press that opened this page doesn't also act on it.
+    quiet_until = 400;
     pads->Refresh();
     pad_timer.setInterval(16);
     connect(&pad_timer, &QTimer::timeout, this, &ControllersPage::PollPads);
@@ -501,39 +503,19 @@ void ControllersPage::StopFind() {
     update();
 }
 
-void ControllersPage::Join(const std::string& device_params) {
-    if (!editable || input == nullptr) {
-        return;
+bool ControllersPage::MapPad(int slot, const std::string& device_params,
+                             InputCommon::InputSubsystem* input) {
+    if (input == nullptr || slot < 0 || slot >= Players::MaxPlayers) {
+        return false;
     }
     const Common::ParamPackage device(device_params);
     const auto buttons = input->GetButtonMappingForDevice(device);
     if (buttons.empty()) {
-        return;
+        return false;
     }
     const auto analogs = input->GetAnalogMappingForDevice(device);
     const auto motions = input->GetMotionMappingForDevice(device);
-
-    // Player 1 goes to the first controller when it has none or only the keyboard; later ones take
-    // the first free player, and the keyboard's place only when every player is taken.
-    auto& players = Settings::values.players.GetValue();
-    int slot = -1;
-    if (!players[0].connected || IsKeyboard(players[0])) {
-        slot = 0;
-    }
-    for (int i = 0; slot < 0 && i < Players::MaxPlayers; ++i) {
-        if (!players[static_cast<std::size_t>(i)].connected) {
-            slot = i;
-        }
-    }
-    for (int i = 0; slot < 0 && i < Players::MaxPlayers; ++i) {
-        if (IsKeyboard(players[static_cast<std::size_t>(i)])) {
-            slot = i;
-        }
-    }
-    if (slot < 0) {
-        return;
-    }
-    auto& player = players[static_cast<std::size_t>(slot)];
+    auto& player = Settings::values.players.GetValue()[static_cast<std::size_t>(slot)];
     for (int i = 0; i < Settings::NativeButton::NumButtons; ++i) {
         const auto it = buttons.find(static_cast<Settings::NativeButton::Values>(i));
         player.buttons[static_cast<std::size_t>(i)] =
@@ -554,6 +536,61 @@ void ControllersPage::Join(const std::string& device_params) {
         player.controller_type = Settings::ControllerType::ProController;
     }
     player.connected = true;
+    return true;
+}
+
+void ControllersPage::MapKeyboard(int slot) {
+    if (slot < 0 || slot >= Players::MaxPlayers) {
+        return;
+    }
+    auto& player = Settings::values.players.GetValue()[static_cast<std::size_t>(slot)];
+    if (!IsKeyboard(player)) {
+        for (int i = 0; i < Settings::NativeButton::NumButtons; ++i) {
+            player.buttons[static_cast<std::size_t>(i)] = InputCommon::GenerateKeyboardParam(
+                QtConfig::default_buttons[static_cast<std::size_t>(i)]);
+        }
+        for (int i = 0; i < Settings::NativeAnalog::NumAnalogs; ++i) {
+            const auto& keys = QtConfig::default_analogs[static_cast<std::size_t>(i)];
+            player.analogs[static_cast<std::size_t>(i)] = InputCommon::GenerateAnalogParamFromKeys(
+                keys[0], keys[1], keys[2], keys[3],
+                QtConfig::default_stick_mod[static_cast<std::size_t>(i)], 0.5f);
+        }
+        for (int i = 0; i < Settings::NativeMotion::NumMotions; ++i) {
+            player.motions[static_cast<std::size_t>(i)] = InputCommon::GenerateKeyboardParam(
+                QtConfig::default_motions[static_cast<std::size_t>(i)]);
+        }
+        if (player.controller_type == Settings::ControllerType::GameCube) {
+            player.controller_type = Settings::ControllerType::ProController;
+        }
+    }
+    // A player that already uses the keyboard keeps the keys set in Settings > Controls.
+    player.connected = true;
+}
+
+void ControllersPage::Join(const std::string& device_params) {
+    if (!editable || input == nullptr) {
+        return;
+    }
+    // Player 1 goes to the first controller when it has none or only the keyboard; later ones take
+    // the first free player, and the keyboard's place only when every player is taken.
+    auto& players = Settings::values.players.GetValue();
+    int slot = -1;
+    if (!players[0].connected || IsKeyboard(players[0])) {
+        slot = 0;
+    }
+    for (int i = 0; slot < 0 && i < Players::MaxPlayers; ++i) {
+        if (!players[static_cast<std::size_t>(i)].connected) {
+            slot = i;
+        }
+    }
+    for (int i = 0; slot < 0 && i < Players::MaxPlayers; ++i) {
+        if (IsKeyboard(players[static_cast<std::size_t>(i)])) {
+            slot = i;
+        }
+    }
+    if (slot < 0 || !MapPad(slot, device_params, input)) {
+        return;
+    }
     picked = -1;
     selected = slot;
     action = -1;
@@ -567,32 +604,7 @@ void ControllersPage::ConnectKeyboard(int player_index) {
     if (!editable || player_index < 0 || player_index >= Players::MaxPlayers) {
         return;
     }
-    auto& player = Settings::values.players.GetValue()[static_cast<std::size_t>(player_index)];
-    if (IsKeyboard(player)) {
-        // Keeps the keys this player was given in Settings > Controls.
-        player.connected = true;
-        Sounds::Click();
-        Apply({player_index});
-        return;
-    }
-    for (int i = 0; i < Settings::NativeButton::NumButtons; ++i) {
-        player.buttons[static_cast<std::size_t>(i)] =
-            InputCommon::GenerateKeyboardParam(QtConfig::default_buttons[static_cast<std::size_t>(i)]);
-    }
-    for (int i = 0; i < Settings::NativeAnalog::NumAnalogs; ++i) {
-        const auto& keys = QtConfig::default_analogs[static_cast<std::size_t>(i)];
-        player.analogs[static_cast<std::size_t>(i)] = InputCommon::GenerateAnalogParamFromKeys(
-            keys[0], keys[1], keys[2], keys[3],
-            QtConfig::default_stick_mod[static_cast<std::size_t>(i)], 0.5f);
-    }
-    for (int i = 0; i < Settings::NativeMotion::NumMotions; ++i) {
-        player.motions[static_cast<std::size_t>(i)] =
-            InputCommon::GenerateKeyboardParam(QtConfig::default_motions[static_cast<std::size_t>(i)]);
-    }
-    if (player.controller_type == Settings::ControllerType::GameCube) {
-        player.controller_type = Settings::ControllerType::ProController;
-    }
-    player.connected = true;
+    MapKeyboard(player_index);
     Sounds::Click();
     Apply({player_index});
 }
@@ -794,6 +806,9 @@ void ControllersPage::mousePressEvent(QMouseEvent* event) {
         return;
     }
     if (event->button() != Qt::LeftButton) {
+        return;
+    }
+    if (clock.elapsed() < quiet_until) {
         return;
     }
     focus_player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();

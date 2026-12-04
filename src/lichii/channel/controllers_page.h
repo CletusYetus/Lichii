@@ -46,6 +46,13 @@ public:
     // Players can't be rearranged while a game runs or is suspended.
     void SetEditable(bool editable);
 
+    // Gives a player the controller described (as the input subsystem lists it), mapped the
+    // driver's way, and connects it. False when the controller has no mapping.
+    static bool MapPad(int slot, const std::string& device_params,
+                       InputCommon::InputSubsystem* input);
+    // Connects a player as the keyboard, with the default keys unless it already uses it.
+    static void MapKeyboard(int slot);
+
 signals:
     void Changed();
     void Closed();

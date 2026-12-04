@@ -145,6 +145,13 @@ private:
     QString BarLabel(int button) const;
     QColor FocusColor() const;
     bool HasOverlay() const;
+    // For a moment after a page closes or the window comes back, presses are ignored, so the
+    // press that closed it doesn't also open or start something here.
+    void Quiet();
+    bool Quieted() const;
+    // Player 1 by default: a plugged-in controller no one else uses, else the keyboard. Looked at
+    // when the home first shows and whenever a controller is plugged in or removed.
+    void CheckPlayerOne(bool startup);
     void TickEffects();
     void ForwardToDialog(Qt::Key key);
     // Shows the drag strip and window buttons while the window is not full screen.
@@ -188,6 +195,10 @@ private:
     QElapsedTimer effect_clock;
     bool was_animating = false;
     qint64 next_effect_at = -1; // When the next random tile acts up.
+    QElapsedTimer quiet;
+    QTimer pad_watch;
+    std::vector<std::string> pad_keys;
+    bool player_one_checked = false;
     qint64 last_focus_key = -1;
     Spotlight::WindowDragBar* drag_bar = nullptr;
     Spotlight::WindowDragBar* controls_bar = nullptr;
