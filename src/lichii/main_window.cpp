@@ -946,6 +946,15 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 }
 
 MainWindow::~MainWindow() {
+    // The Channel widgets read controllers through input devices of their own. They go first,
+    // while the input engines are up: the render window shuts those down when it is deleted.
+    delete pause_overlay.data();
+    delete style_chooser.data();
+    delete pointer_layer;
+    pointer_layer = nullptr;
+    delete channel_home;
+    channel_home = nullptr;
+
     if (nup_cancel) {
         nup_cancel->store(true);
     }
