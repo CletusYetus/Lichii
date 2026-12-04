@@ -272,6 +272,7 @@ add_executable(lichii
     spotlight/launcher.cpp spotlight/launcher.h
     channel/channel_theme.h
     channel/controllers_page.cpp channel/controllers_page.h
+    channel/users_page.cpp channel/users_page.h
     channel/players.h
     channel/game_state.h
     channel/grid_math.h

@@ -208,6 +208,22 @@ protected:
     }
 };
 
+// The old list's rows (Basic): the style draws them, with every picture at the folder icons' size
+// so game logos line up with the folders.
+class ClassicRowDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+protected:
+    void initStyleOption(QStyleOptionViewItem* option, const QModelIndex& index) const override {
+        QStyledItemDelegate::initStyleOption(option, index);
+        if (option->features & QStyleOptionViewItem::HasDecoration) {
+            const int size = static_cast<int>(UISettings::values.folder_icon_size.GetValue());
+            option->decorationSize = QSize(size, size);
+        }
+    }
+};
+
 } // namespace
 
 GameTree::GameTree(QWidget* parent) : QTreeView(parent) {
@@ -248,6 +264,7 @@ GameTree::GameTree(QWidget* parent) : QTreeView(parent) {
         menu.exec(header()->mapToGlobal(point));
     });
     if (classic) {
+        setItemDelegate(new ClassicRowDelegate(this));
         setAlternatingRowColors(true);
         setAttribute(Qt::WA_AcceptTouchEvents, true);
         setStyleSheet(QStringLiteral("QTreeView{ border: none; }"));

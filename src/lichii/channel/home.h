@@ -41,6 +41,7 @@ namespace Channel {
 
 class Banner;
 class ControllersPage;
+class UsersPage;
 class MultiplayerPanel;
 
 // One game as the Channel home shows it, copied from the game list model.
@@ -93,6 +94,8 @@ public:
     void CloseBanner();
     void ShowControllers();
     void ShowMultiplayer(QMenu* menu);
+    // The user picker, from the user button at the top left.
+    void ShowUsers();
     // Whether players may be rearranged now (no game running or suspended).
     void SetControllersEditable(bool editable);
 
@@ -107,6 +110,8 @@ signals:
     void SettingsRequested();
     void ButtonMappingRequested();
     void ControllersChanged();
+    // The current user, or a user's picture or name, changed.
+    void UsersChanged();
     void AddFolderRequested();
     void MultiplayerRequested();
     void DiscordRequested();
@@ -133,6 +138,8 @@ private:
     QRectF BarButtonRect(int button) const;
     QRectF ArrowRect(bool left) const;
     QRectF DiscordRect() const;
+    QRectF UserRect() const;
+    QRectF OnlineRect() const;
     int PageCount() const;
     int TileAt(QPoint position) const;
     int BarButtonAt(QPoint position) const;
@@ -185,6 +192,9 @@ private:
     QPointer<Banner> banner;
     QPointer<ControllersPage> controllers;
     QPointer<MultiplayerPanel> multiplayer;
+    QPointer<UsersPage> users;
+    // In the header: 0 the user button, 1 the Discord button.
+    int top_selected = 1;
     Core::HID::HIDCore& hid_core;
     InputCommon::InputSubsystem* input_subsystem = nullptr;
     bool controllers_editable = true;

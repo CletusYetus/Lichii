@@ -35,6 +35,14 @@
 #include "hid_core/hid_core.h"
 #include "input_common/main.h"
 #include "lichii/channel/controllers_page.h"
+#include "lichii/channel/users_page.h"
+#include "core/core.h"
+#include "core/hle/service/acc/profile_manager.h"
+#include "network/announce_multiplayer_session.h"
+#include "qt_common/qt_common.h"
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
+#include <atomic>
 #include "lichii/channel/dialog_keys.h"
 #include "lichii/channel/home.h"
 #include "lichii/channel/order.h"
@@ -344,6 +352,11 @@ bool IsEscape(QEvent* event) {
 
 } // namespace
 
+namespace {
+// Players in public multiplayer rooms, looked up once each time Lichii starts: -1 until known.
+std::atomic<int> online_players{-1};
+}
+
 Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
            Core::HID::HIDCore& hid_core_, QWidget* parent)
     : QWidget(parent), games(games_), playtime(playtime_),
@@ -410,6 +423,7 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
             return;
         }
         QWidget* target = controllers   ? static_cast<QWidget*>(controllers.data())
+                          : users       ? static_cast<QWidget*>(users.data())
                           : multiplayer ? static_cast<QWidget*>(multiplayer.data())
                           : banner      ? static_cast<QWidget*>(banner.data())
                                         : this;
@@ -419,6 +433,29 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
         QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
         QCoreApplication::sendEvent(target, &press);
     }, Qt::QueuedConnection);
+
+    // Players online in public multiplayer rooms: asked once per start of Lichii, off the GUI
+    // thread. Nothing shows when the lobby can't be reached.
+    static std::atomic<bool> online_asked{false};
+    if (!online_asked.exchange(true)) {
+        auto* watcher = new QFutureWatcher<void>(this);
+        connect(watcher, &QFutureWatcher<void>::finished, this, [this, watcher] {
+            watcher->deleteLater();
+            update();
+        });
+        watcher->setFuture(QtConcurrent::run([] {
+            Core::AnnounceMultiplayerSession session;
+            const auto rooms = session.GetRoomList();
+            if (rooms.empty()) {
+                return;
+            }
+            int players = 0;
+            for (const auto& room : rooms) {
+                players += static_cast<int>(room.members.size());
+            }
+            online_players = players;
+        }));
+    }
     Rebuild();
 }
 
@@ -538,7 +575,10 @@ void Home::UpdateWindowChrome() {
         chrome_width = controls.width() + 10;
         controls_bar->setGeometry(width() - chrome_width, 0, chrome_width,
                                   std::max(controls.height(), 36));
-        drag_bar->setGeometry(0, 0, static_cast<int>(DiscordRect().left()) - 8, HeaderHeight);
+        const int drag_left = static_cast<int>(UserRect().right()) + 8;
+        drag_bar->setGeometry(drag_left, 0,
+                              std::max(0, static_cast<int>(DiscordRect().left()) - 8 - drag_left),
+                              HeaderHeight);
         drag_bar->raise();
         controls_bar->raise();
     }
@@ -575,6 +615,18 @@ QRectF Home::ArrowRect(bool left) const {
     const QRectF area = GridArea();
     const qreal cx = left ? area.left() / 2 : (width() + area.right()) / 2;
     return QRectF(cx - ArrowSize / 2.0, area.center().y() - ArrowSize / 2.0, ArrowSize, ArrowSize);
+}
+
+QRectF Home::UserRect() const {
+    const qreal margin = std::max(32.0, width() * 0.04);
+    const qreal size = 44;
+    return QRectF(margin, (HeaderHeight - size) / 2 + 4, size, size);
+}
+
+QRectF Home::OnlineRect() const {
+    const QRectF discord = DiscordRect();
+    const qreal w = width() < 640 ? 0 : 150;
+    return QRectF(discord.left() - 12 - w, discord.top(), w, discord.height());
 }
 
 QRectF Home::DiscordRect() const {
@@ -634,7 +686,7 @@ QColor Home::FocusColor() const {
 }
 
 bool Home::HasOverlay() const {
-    return banner || controllers || multiplayer;
+    return banner || controllers || multiplayer || users;
 }
 
 int Home::TileAt(QPoint position) const {
@@ -722,7 +774,11 @@ void Home::Activate() {
     const auto settle = qScopeGuard([this] { last_focus_key = FocusKey(); });
     switch (zone) {
     case Zone::Top:
-        emit DiscordRequested();
+        if (top_selected == 0) {
+            ShowUsers();
+        } else {
+            emit DiscordRequested();
+        }
         break;
     case Zone::Grid:
         if (selected >= 0 && selected < tiles.size() &&
@@ -848,6 +904,34 @@ void Home::SetControllersEditable(bool editable) {
     if (controllers) {
         controllers->SetEditable(editable);
     }
+    if (users) {
+        users->SetEditable(editable);
+    }
+}
+
+void Home::ShowUsers() {
+    if (users) {
+        return;
+    }
+    users = new UsersPage(QtCommon::system->GetProfileManager(), this);
+    users->SetEditable(controllers_editable);
+    users->setGeometry(rect());
+    connect(users, &UsersPage::Changed, this, [this] {
+        emit UsersChanged();
+        update();
+    });
+    connect(users, &UsersPage::Closed, this, [this] {
+        users->deleteLater();
+        users = nullptr;
+        Quiet();
+        overlay_closed.start();
+        setFocus(Qt::OtherFocusReason);
+        update();
+    });
+    users->show();
+    UpdateWindowChrome();
+    users->raise();
+    users->setFocus(Qt::OtherFocusReason);
 }
 
 void Home::OpenBanner(int index) {
@@ -954,6 +1038,11 @@ void Home::keyPressEvent(QKeyEvent* event) {
             SetZone(Zone::RightArrow);
             break;
         case Grid::Exit::Top:
+            // Up from the left half reaches the user button, from the right half Discord.
+            top_selected = selected / page_size == page &&
+                                   TileRect(slot).center().x() < width() / 2.0
+                               ? 0
+                               : 1;
             SetZone(Zone::Top);
             break;
         case Grid::Exit::Bar:
@@ -993,6 +1082,7 @@ void Home::keyPressEvent(QKeyEvent* event) {
             } else if (move == Grid::Move::Right) {
                 enter_or(row * shape.columns, Zone::RightArrow);
             } else if (move == Grid::Move::Up) {
+                top_selected = 0;
                 SetZone(Zone::Top);
             } else {
                 bar_selected = 0;
@@ -1005,6 +1095,7 @@ void Home::keyPressEvent(QKeyEvent* event) {
             } else if (move == Grid::Move::Left) {
                 enter_or(row * shape.columns + shape.columns - 1, Zone::LeftArrow);
             } else if (move == Grid::Move::Up) {
+                top_selected = 1;
                 SetZone(Zone::Top);
             } else {
                 bar_selected = static_cast<int>(BarButton::Count) - 1;
@@ -1012,11 +1103,15 @@ void Home::keyPressEvent(QKeyEvent* event) {
             }
             break;
         case Zone::Top:
-            if (move == Grid::Move::Down) {
-                if (const int index = enter(shape.columns - 1); index >= 0) {
+            if (move == Grid::Move::Left || move == Grid::Move::Right) {
+                top_selected = move == Grid::Move::Left ? 0 : 1;
+                update();
+            } else if (move == Grid::Move::Down) {
+                const bool user = top_selected == 0;
+                if (const int index = enter(user ? 0 : shape.columns - 1); index >= 0) {
                     Select(index);
                 } else {
-                    SetZone(Zone::RightArrow);
+                    SetZone(user ? Zone::LeftArrow : Zone::RightArrow);
                 }
             }
             break;
@@ -1080,6 +1175,10 @@ void Home::mouseMoveEvent(QMouseEvent* event) {
     } else if (ArrowRect(false).contains(pos)) {
         SetZone(Zone::RightArrow);
     } else if (DiscordRect().contains(pos)) {
+        top_selected = 1;
+        SetZone(Zone::Top);
+    } else if (UserRect().contains(pos)) {
+        top_selected = 0;
         SetZone(Zone::Top);
     } else {
         over = false;
@@ -1113,6 +1212,11 @@ void Home::mousePressEvent(QMouseEvent* event) {
     } else if (DiscordRect().contains(pos)) {
         Sounds::Click();
         emit DiscordRequested();
+    } else if (UserRect().contains(pos)) {
+        Sounds::Click();
+        top_selected = 0;
+        SetZone(Zone::Top);
+        ShowUsers();
     }
 }
 
@@ -1130,6 +1234,7 @@ void Home::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
     for (QWidget* overlay : {static_cast<QWidget*>(banner.data()),
                              static_cast<QWidget*>(controllers.data()),
+                             static_cast<QWidget*>(users.data()),
                              static_cast<QWidget*>(multiplayer.data())}) {
         if (overlay != nullptr) {
             overlay->setGeometry(rect());
@@ -1322,9 +1427,46 @@ void Home::paintEvent(QPaintEvent*) {
     const qreal margin = std::max(32.0, width() * 0.04);
     const qint64 now = effect_clock.elapsed();
 
-    // Header: the Lichii logo and name on the left, the Discord button on the right.
+    // Header: the current user and the Lichii logo and name on the left; players online and the
+    // Discord button on the right.
     {
-        const QRectF logo(margin, (HeaderHeight - 26) / 2.0 + 4, 26, 26);
+        const QRectF user = UserRect();
+        const bool user_focus = zone == Zone::Top && top_selected == 0 && !HasOverlay();
+        if (auto& manager = QtCommon::system->GetProfileManager(); manager.GetUserCount() > 0) {
+            const auto index = std::clamp<std::size_t>(
+                static_cast<std::size_t>(Settings::values.current_user.GetValue()), 0,
+                manager.GetUserCount() - 1);
+            if (const auto uuid = manager.GetUser(index)) {
+                QImage picture = Users::Avatar(
+                    *uuid, static_cast<int>(user.width() * devicePixelRatioF()));
+                picture.setDevicePixelRatio(devicePixelRatioF());
+                QPainterPath circle;
+                circle.addEllipse(user);
+                p.save();
+                p.setRenderHint(QPainter::SmoothPixmapTransform);
+                p.setClipPath(circle);
+                p.drawImage(user, picture);
+                p.restore();
+            }
+        }
+        p.setPen(QPen(user_focus ? focus_color : Theme::GlassEdge(), user_focus ? 3.0 : 1.5));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(user.adjusted(user_focus ? -3 : 0, user_focus ? -3 : 0,
+                                    user_focus ? 3 : 0, user_focus ? 3 : 0));
+
+        if (const int online = online_players.load(); online >= 0 && OnlineRect().width() > 0) {
+            const QRectF pill = OnlineRect();
+            Theme::PaintGlass(p, pill, pill.height() / 2, Theme::Glass(), Theme::GlassEdge(), 1.5);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0x3d, 0xd6, 0x8c));
+            p.drawEllipse(QPointF(pill.left() + 22, pill.center().y()), 5, 5);
+            p.setPen(Theme::InkSoft());
+            p.setFont(Spotlight::Font(14, 650));
+            p.drawText(pill.adjusted(36, 0, -10, 0), Qt::AlignLeft | Qt::AlignVCenter,
+                       tr("%n online", "", online));
+        }
+
+        const QRectF logo(user.right() + 16, (HeaderHeight - 26) / 2.0 + 4, 26, 26);
         p.drawPixmap(logo.toRect(), QIcon(QStringLiteral(":/img/lichii.ico"))
                                         .pixmap(QSize(26, 26), devicePixelRatioF()));
         p.setPen(Theme::Ink());
@@ -1333,7 +1475,7 @@ void Home::paintEvent(QPaintEvent*) {
                    Qt::AlignLeft | Qt::AlignVCenter, tr("Lichii"));
 
         const QRectF discord = DiscordRect();
-        const bool focus = zone == Zone::Top && !HasOverlay();
+        const bool focus = zone == Zone::Top && top_selected == 1 && !HasOverlay();
         Theme::PaintGlass(p, discord, discord.height() / 2, Theme::Glass(),
                           focus ? focus_color : Theme::GlassEdge(), focus ? 3.0 : 1.5);
         const QRectF glyph(discord.left() + 18, discord.center().y() - 10, 24, 21);

@@ -62,7 +62,7 @@ ProfileManager::ProfileManager(ProfileStorage storage_) : storage{storage_} {
 void ProfileManager::OpenCurrentUser() {
     // Create an user if none are present
     if (user_count == 0) {
-        CreateNewUser(UUID::MakeRandom(), "Eden");
+        CreateNewUser(UUID::MakeRandom(), "lichiuser-1");
         WriteUserSaveFile();
     }
 

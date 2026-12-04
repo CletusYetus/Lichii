@@ -107,6 +107,7 @@
 
 #include "util/clickable_label.h"
 #include "util/controller_navigation.h"
+#include "lichii/channel/users_page.h"
 #include "util/overlay_dialog.h"
 
 #include "multiplayer/state.h"
@@ -630,6 +631,9 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     controller_dialog->refreshConfiguration();
 
     UpdateWindowTitle();
+
+    // Users without a picture get the grey default, so games show it as well.
+    Channel::Users::EnsureAvatars(QtCommon::system->GetProfileManager());
 
     // Open on the saved home screen straight away, so the window never shows another one first.
     ApplyLauncherStyle(UISettings::values.launcher_style.GetValue());
@@ -5245,6 +5249,8 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
                 connect(channel_home, &Channel::Home::SettingsRequested, this,
                         &MainWindow::OnConfigure);
                 connect(channel_home, &Channel::Home::ControllersChanged, this,
+                        [this] { config->SaveAllValues(); });
+                connect(channel_home, &Channel::Home::UsersChanged, this,
                         [this] { config->SaveAllValues(); });
                 connect(channel_home, &Channel::Home::AddFolderRequested, this,
                         &MainWindow::OnGameListAddDirectory);

@@ -1,0 +1,498 @@
+// SPDX-FileCopyrightText: Copyright 2026 Lichii Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include <algorithm>
+
+#include <fmt/format.h>
+
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QKeyEvent>
+#include <QMessageBox>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+
+#include "common/fs/path_util.h"
+#include "common/settings.h"
+#include "common/string_util.h"
+#include "core/hle/service/acc/profile_manager.h"
+#include "lichii/channel/channel_art.h"
+#include "lichii/channel/channel_theme.h"
+#include "lichii/channel/sounds.h"
+#include "lichii/channel/users_page.h"
+#include "lichii/spotlight/theme.h"
+#include "lichii/util/limitable_input_dialog.h"
+
+namespace Channel {
+
+namespace Users {
+
+namespace {
+
+constexpr int ImageSize = 256;
+
+QString AvatarPath(const Common::UUID& uuid) {
+    const auto path =
+        Common::FS::GetEdenPath(Common::FS::EdenPath::NANDDir) /
+        fmt::format("system/save/8000000000000010/su/avators/{}.jpg", uuid.FormattedString());
+    return QString::fromStdString(Common::FS::PathToUTF8String(path));
+}
+
+} // namespace
+
+QImage DefaultAvatar(int size) {
+    QImage image(size, size, QImage::Format_RGB32);
+    image.fill(QColor(0xc9, 0xcc, 0xd1));
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(0x95, 0x99, 0xa1));
+    const qreal s = size;
+    // Head.
+    p.drawEllipse(QPointF(s * 0.5, s * 0.38), s * 0.17, s * 0.17);
+    // Shoulders and torso, running off the bottom.
+    QPainterPath torso;
+    torso.addRoundedRect(QRectF(s * 0.2, s * 0.6, s * 0.6, s * 0.55), s * 0.24, s * 0.24);
+    p.drawPath(torso);
+    return image;
+}
+
+QImage Avatar(const Common::UUID& uuid, int size) {
+    QImage image(AvatarPath(uuid));
+    if (image.isNull()) {
+        return DefaultAvatar(size);
+    }
+    return image.scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+}
+
+bool SaveAvatar(const Common::UUID& uuid, const QImage& source) {
+    if (source.isNull()) {
+        return false;
+    }
+    // The middle square, so faces aren't squashed.
+    const int side = std::min(source.width(), source.height());
+    const QImage square =
+        source.copy((source.width() - side) / 2, (source.height() - side) / 2, side, side)
+            .scaled(ImageSize, ImageSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+            .convertToFormat(QImage::Format_RGB32);
+    const QString path = AvatarPath(uuid);
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
+        return false;
+    }
+    if (QFile::exists(path) && !QFile::remove(path)) {
+        return false;
+    }
+    return square.save(path, "JPEG", 100);
+}
+
+void EnsureAvatars(Service::Account::ProfileManager& manager) {
+    for (std::size_t i = 0; i < manager.GetUserCount(); ++i) {
+        if (const auto uuid = manager.GetUser(i); uuid && !QFile::exists(AvatarPath(*uuid))) {
+            SaveAvatar(*uuid, DefaultAvatar(ImageSize));
+        }
+    }
+}
+
+QString Name(const Service::Account::ProfileManager& manager, const Common::UUID& uuid) {
+    Service::Account::ProfileBase profile{};
+    if (!manager.GetProfileBase(uuid, profile)) {
+        return {};
+    }
+    return QString::fromStdString(Common::StringFromFixedZeroTerminatedBuffer(
+        reinterpret_cast<const char*>(profile.username.data()), profile.username.size()));
+}
+
+bool SetName(Service::Account::ProfileManager& manager, const Common::UUID& uuid,
+             const QString& name) {
+    Service::Account::ProfileBase profile{};
+    if (!manager.GetProfileBase(uuid, profile)) {
+        return false;
+    }
+    // Names hold 32 bytes of UTF-8: drop whole characters until it fits.
+    QString fitted = name.trimmed();
+    while (fitted.toUtf8().size() > static_cast<qsizetype>(profile.username.size())) {
+        fitted.chop(1);
+    }
+    if (fitted.isEmpty()) {
+        return false;
+    }
+    const QByteArray bytes = fitted.toUtf8();
+    std::fill(profile.username.begin(), profile.username.end(), u8{0});
+    std::copy(bytes.begin(), bytes.end(), profile.username.begin());
+    if (!manager.SetProfileBase(uuid, profile)) {
+        return false;
+    }
+    manager.WriteUserSaveFile();
+    return true;
+}
+
+QString NextDefaultName(const Service::Account::ProfileManager& manager) {
+    for (int n = 1;; ++n) {
+        const QString name = QStringLiteral("lichiuser-%1").arg(n);
+        if (!manager.GetUserIndex(name.toStdString())) {
+            return name;
+        }
+    }
+}
+
+} // namespace Users
+
+namespace {
+constexpr qint64 OpenQuietMs = 400;
+}
+
+UsersPage::UsersPage(Service::Account::ProfileManager& manager_, QWidget* parent)
+    : QWidget(parent), manager(manager_) {
+    setAttribute(Qt::WA_OpaquePaintEvent);
+    setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
+    selected = std::clamp(static_cast<int>(Settings::values.current_user.GetValue()), 0,
+                          std::max(0, UserCount() - 1));
+    age.start();
+}
+
+void UsersPage::SetEditable(bool editable_) {
+    editable = editable_;
+    update();
+}
+
+int UsersPage::UserCount() const {
+    return static_cast<int>(manager.GetUserCount());
+}
+
+int UsersPage::CardCount() const {
+    const int users = UserCount();
+    return users < static_cast<int>(Service::Account::MAX_USERS) ? users + 1 : users;
+}
+
+bool UsersPage::IsAddCard(int card) const {
+    return card >= UserCount();
+}
+
+QRectF UsersPage::CardRect(int card) const {
+    const int count = std::max(1, CardCount());
+    const qreal gap = 22;
+    const qreal size = std::clamp((width() - 96.0 - gap * (count - 1)) / count, 90.0, 170.0);
+    const qreal total = size * count + gap * (count - 1);
+    const qreal top = std::max(130.0, height() * 0.32);
+    return QRectF((width() - total) / 2 + card * (size + gap), top, size, size + 44);
+}
+
+QRectF UsersPage::ActionRect(int index) const {
+    const int count = static_cast<int>(Action::Count);
+    const qreal gap = 16;
+    const qreal w = std::clamp((width() - 64.0 - gap * (count - 1)) / count, 120.0, 250.0);
+    const qreal h = 60;
+    const qreal total = w * count + gap * (count - 1);
+    const QRectF card = CardRect(0);
+    const qreal y = std::min(card.bottom() + 70, height() - h - 48);
+    return QRectF((width() - total) / 2 + index * (w + gap), y, w, h);
+}
+
+int UsersPage::CardAt(QPoint position) const {
+    for (int i = 0; i < CardCount(); ++i) {
+        if (CardRect(i).contains(position)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int UsersPage::ActionAt(QPoint position) const {
+    for (int i = 0; i < static_cast<int>(Action::Count); ++i) {
+        if (ActionRect(i).contains(position)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void UsersPage::PressCard(int card) {
+    if (card < 0 || card >= CardCount()) {
+        return;
+    }
+    selected = card;
+    if (!editable) {
+        update();
+        return;
+    }
+    Sounds::Click();
+    if (IsAddCard(card)) {
+        const auto uuid = Common::UUID::MakeRandom();
+        if (manager.CreateNewUser(uuid, Users::NextDefaultName(manager).toStdString()).IsError()) {
+            return;
+        }
+        manager.WriteUserSaveFile();
+        Users::SaveAvatar(uuid, Users::DefaultAvatar(256));
+        if (const auto index = manager.GetUserIndex(uuid)) {
+            selected = static_cast<int>(*index);
+        }
+    }
+    // Pressing a user makes it the one games and menus use.
+    Settings::values.current_user = selected;
+    emit Changed();
+    update();
+}
+
+void UsersPage::RunAction(int index) {
+    switch (static_cast<Action>(index)) {
+    case Action::Picture:
+        ChangePicture();
+        break;
+    case Action::Name:
+        ChangeName();
+        break;
+    case Action::Done:
+        Sounds::Click();
+        emit Closed();
+        break;
+    case Action::Count:
+        break;
+    }
+}
+
+void UsersPage::ChangePicture() {
+    if (!editable || IsAddCard(selected)) {
+        return;
+    }
+    const auto uuid = manager.GetUser(static_cast<std::size_t>(selected));
+    if (!uuid) {
+        return;
+    }
+    const QString path = QFileDialog::getOpenFileName(this, tr("Choose a picture"), QString{},
+                                                      Art::Filter());
+    if (path.isEmpty() || !Art::ConfirmLarge(this, path)) {
+        return;
+    }
+    const QImage image = Art::Load(path, QSize(1024, 1024));
+    if (image.isNull() || !Users::SaveAvatar(*uuid, image)) {
+        QMessageBox::warning(this, tr("Picture not changed"),
+                             tr("That picture couldn't be read or saved."));
+        return;
+    }
+    emit Changed();
+    update();
+}
+
+void UsersPage::ChangeName() {
+    if (!editable || IsAddCard(selected)) {
+        return;
+    }
+    const auto uuid = manager.GetUser(static_cast<std::size_t>(selected));
+    if (!uuid) {
+        return;
+    }
+    const QString name = LimitableInputDialog::GetText(
+        this, tr("User name"), tr("Enter a name for this user (up to 32 characters):"), 1, 32);
+    if (name.trimmed().isEmpty()) {
+        return;
+    }
+    if (Users::SetName(manager, *uuid, name)) {
+        emit Changed();
+        update();
+    }
+}
+
+bool UsersPage::event(QEvent* event) {
+    // Escape closes this page rather than leaving full screen.
+    if (event->type() == QEvent::ShortcutOverride &&
+        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+        event->accept();
+        return true;
+    }
+    return QWidget::event(event);
+}
+
+void UsersPage::keyPressEvent(QKeyEvent* event) {
+    const int count = static_cast<int>(Action::Count);
+    const bool activate = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter ||
+                          event->key() == Qt::Key_Space;
+    if (activate && age.elapsed() < OpenQuietMs) {
+        event->accept();
+        return;
+    }
+    const int before = selected * 8 + action;
+    switch (event->key()) {
+    case Qt::Key_Left:
+        if (action >= 0) {
+            action = std::max(0, action - 1);
+        } else {
+            selected = std::max(0, selected - 1);
+        }
+        break;
+    case Qt::Key_Right:
+        if (action >= 0) {
+            action = std::min(count - 1, action + 1);
+        } else {
+            selected = std::min(CardCount() - 1, selected + 1);
+        }
+        break;
+    case Qt::Key_Up:
+        action = -1;
+        break;
+    case Qt::Key_Down:
+        action = std::max(action, 0);
+        break;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+    case Qt::Key_Space:
+        if (action >= 0) {
+            RunAction(action);
+        } else {
+            PressCard(selected);
+        }
+        break;
+    case Qt::Key_Escape:
+    case Qt::Key_Backspace:
+        Sounds::Click();
+        emit Closed();
+        return;
+    default:
+        QWidget::keyPressEvent(event);
+        return;
+    }
+    if (selected * 8 + action != before) {
+        Sounds::Hover();
+    }
+    event->accept();
+    update();
+}
+
+void UsersPage::leaveEvent(QEvent*) {
+    hover_card = -1;
+    hover_action = -1;
+    update();
+}
+
+void UsersPage::mouseMoveEvent(QMouseEvent* event) {
+    const QPoint pos = event->position().toPoint();
+    hover_card = CardAt(pos);
+    hover_action = ActionAt(pos);
+    setCursor(hover_card >= 0 || hover_action >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    update();
+}
+
+void UsersPage::mousePressEvent(QMouseEvent* event) {
+    if (event->button() != Qt::LeftButton || age.elapsed() < OpenQuietMs) {
+        return;
+    }
+    const QPoint pos = event->position().toPoint();
+    if (const int card = CardAt(pos); card >= 0) {
+        action = -1;
+        PressCard(card);
+    } else if (const int index = ActionAt(pos); index >= 0) {
+        action = index;
+        RunAction(index);
+    }
+    update();
+}
+
+void UsersPage::paintEvent(QPaintEvent*) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    Art::PaintBackdrop(p, rect());
+
+    p.setPen(Theme::Ink());
+    p.setFont(Spotlight::Font(28, 750));
+    p.drawText(QRectF(0, 28, width(), 40), Qt::AlignCenter, tr("Users"));
+    p.setPen(Theme::InkSoft());
+    p.setFont(Spotlight::Font(14, 550));
+    p.drawText(QRectF(0, 68, width(), 24), Qt::AlignCenter,
+               editable ? tr("Pick the user to play as. Each user keeps its own saves.")
+                        : tr("Close the game to switch or change users."));
+
+    const int current = static_cast<int>(Settings::values.current_user.GetValue());
+    const QColor focus_color = Theme::Focus();
+    for (int i = 0; i < CardCount(); ++i) {
+        const QRectF card = CardRect(i);
+        const QRectF picture(card.left(), card.top(), card.width(), card.width());
+        const bool focus = action < 0 && i == selected;
+        const bool hovered = !focus && i == hover_card;
+        QPainterPath circle;
+        circle.addEllipse(picture);
+        if (IsAddCard(i)) {
+            Theme::PaintGlass(p, picture, picture.width() / 2, Theme::Glass(),
+                              Theme::GlassEdge(), 1.5);
+            p.setPen(QPen(editable ? Theme::Ink() : Theme::InkSoft(), 5, Qt::SolidLine,
+                          Qt::RoundCap));
+            const QPointF c = picture.center();
+            const qreal arm = picture.width() * 0.16;
+            p.drawLine(QPointF(c.x() - arm, c.y()), QPointF(c.x() + arm, c.y()));
+            p.drawLine(QPointF(c.x(), c.y() - arm), QPointF(c.x(), c.y() + arm));
+        } else if (const auto uuid = manager.GetUser(static_cast<std::size_t>(i))) {
+            const int px = static_cast<int>(picture.width() * devicePixelRatioF());
+            QImage image = Users::Avatar(*uuid, px);
+            image.setDevicePixelRatio(devicePixelRatioF());
+            p.save();
+            p.setClipPath(circle);
+            p.drawImage(picture, image);
+            p.restore();
+        }
+        // Current user: a solid ring; focus: the focus colour around it.
+        if (!IsAddCard(i) && i == current) {
+            p.setPen(QPen(Theme::Ink(), 3));
+            p.setBrush(Qt::NoBrush);
+            p.drawEllipse(picture.adjusted(1.5, 1.5, -1.5, -1.5));
+        }
+        if (focus || hovered) {
+            QColor edge = focus_color;
+            if (hovered) {
+                edge.setAlpha(140);
+            }
+            p.setPen(QPen(edge, focus ? 5 : 3));
+            p.setBrush(Qt::NoBrush);
+            p.drawEllipse(picture.adjusted(-7, -7, 7, 7));
+        }
+        p.setPen(i == current && !IsAddCard(i) ? Theme::Ink() : Theme::InkSoft());
+        p.setFont(Spotlight::Font(15, i == current ? 750 : 600));
+        QString label = tr("Add user");
+        if (!IsAddCard(i)) {
+            if (const auto uuid = manager.GetUser(static_cast<std::size_t>(i))) {
+                label = Users::Name(manager, *uuid);
+            }
+        }
+        const QRectF text(card.left() - 10, picture.bottom() + 10, card.width() + 20, 26);
+        p.drawText(text, Qt::AlignCenter,
+                   p.fontMetrics().elidedText(label, Qt::ElideRight,
+                                              static_cast<int>(text.width())));
+    }
+
+    // The options below act on the user with the focus.
+    const bool on_user = !IsAddCard(selected);
+    for (int i = 0; i < static_cast<int>(Action::Count); ++i) {
+        const QRectF r = ActionRect(i);
+        const bool focus = i == action;
+        const bool hovered = !focus && i == hover_action;
+        const bool enabled = static_cast<Action>(i) == Action::Done || (editable && on_user);
+        QColor edge = focus ? focus_color : Theme::GlassEdge();
+        if (hovered) {
+            edge = focus_color;
+            edge.setAlpha(140);
+        }
+        Theme::PaintGlass(p, r, r.height() / 2, Theme::Glass(), edge,
+                          focus ? 4.0 : hovered ? 2.5 : 1.5);
+        QString label;
+        switch (static_cast<Action>(i)) {
+        case Action::Picture:
+            label = tr("Change picture");
+            break;
+        case Action::Name:
+            label = tr("Change name");
+            break;
+        case Action::Done:
+            label = tr("Done");
+            break;
+        case Action::Count:
+            break;
+        }
+        p.setPen(enabled ? Theme::Ink() : Theme::InkSoft());
+        p.setFont(Spotlight::Font(16, 700));
+        p.drawText(r, Qt::AlignCenter, label);
+    }
+}
+
+} // namespace Channel
