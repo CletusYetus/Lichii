@@ -113,6 +113,8 @@ signals:
     void ControllersChanged();
     // The current user, or a user's picture or name, changed.
     void UsersChanged();
+    // The player rearranged the tiles (the order setting changed with it).
+    void OrderChanged();
     void AddFolderRequested();
     void MultiplayerRequested();
     void DiscordRequested();
@@ -120,9 +122,11 @@ signals:
 protected:
     bool event(QEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    void keyReleaseEvent(QKeyEvent* event) override;
     void leaveEvent(QEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
@@ -147,6 +151,37 @@ private:
     void StartIntro();
     // Plays the music of the game whose tile or banner is chosen, if it has one.
     void PlayChosenMusic();
+
+    // Rearranging. Holding a tile (A, Enter or the mouse) makes every tile shake; the held tile
+    // is picked up and moves with the d-pad or the mouse. The first tile stays where it is.
+    enum class HoldSource { None, Key, Pad, Mouse };
+    void StartHold(int tile, HoldSource source);
+    // The press ended before it counted as a hold: an ordinary press.
+    void HoldReleased();
+    void CancelHold();
+    void StartEditing();
+    void StopEditing();
+    void MoveCarried(int to);
+    void SaveOrder();
+    bool PadAHeld() const;
+
+    // Rare antics on top of the TV effects: the logo falls and comes back, a tile walks off or
+    // falls off its hinge. P starts one at will.
+    struct Antic {
+        enum class Kind { None, LogoFall, Walk, Hinge };
+        Kind kind = Kind::None;
+        qint64 start = 0;
+        QString path; // The tile, for Walk and Hinge.
+        int side = 1; // Walks off to / hinges on: -1 left, 1 right.
+    };
+    void StartAntic(qint64 now, bool at_will);
+    void StartTileAntic(Antic::Kind kind, qint64 now);
+    // A walking or hanging tile, or one that went away, can't be picked.
+    bool IsGone(int index) const;
+    // A missing tile comes back once its page has been left.
+    void PageChanged();
+    void AnticTransform(const QRectF& r, qint64 now, QTransform& transform, qreal& legs,
+                        qreal& stride) const;
     int PageCount() const;
     int TileAt(QPoint position) const;
     int BarButtonAt(QPoint position) const;
@@ -203,6 +238,18 @@ private:
     QPointer<MultiplayerPanel> multiplayer;
     QPointer<UsersPage> users;
     QPointer<Intro> intro_page;
+    bool editing = false;
+    bool carrying = false;       // The selected tile moves with the d-pad or the mouse.
+    bool mouse_dragging = false; // Carried by the mouse: it follows drag_pos.
+    QPointF drag_pos;            // In canvas units.
+    QPointF press_pos;
+    qint64 drag_page_turn = 0;   // When a tile dragged over an arrow last turned the page.
+    QTimer hold_timer;           // A press held this long starts rearranging.
+    QTimer hold_poll;            // Watches the controller's A button during a hold.
+    int hold_tile = -1;
+    HoldSource hold_source = HoldSource::None;
+    Antic antic;
+    QString missing_path; // The tile that walked or fell off, until its page is left.
     // In the header: 0 the user button, 1 the Discord button.
     int top_selected = 1;
     Core::HID::HIDCore& hid_core;

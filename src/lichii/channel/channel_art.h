@@ -48,6 +48,10 @@ void ClearMusic(u64 program_id);
 // The file dialog filter for music files.
 QString MusicFilter();
 
+// The tile order the player arranged by hand (game paths), or empty for none.
+QStringList CustomOrder();
+void SetCustomOrder(const QStringList& paths);
+
 // The custom Channel background, or an empty string.
 QString BackgroundPath();
 bool SetBackground(const QString& source);

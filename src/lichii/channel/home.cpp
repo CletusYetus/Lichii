@@ -14,6 +14,7 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QKeyEvent>
+#include <QLineF>
 #include <QLocale>
 #include <QMenu>
 #include <QMouseEvent>
@@ -326,6 +327,23 @@ void PaintEmptyScreen(QPainter& p, const QRectF& rect) {
 }
 
 // An outline chat bubble, the glyph of the Discord button.
+// Two little legs under a tile, swinging with `stride`.
+void PaintLegs(QPainter& p, const QRectF& r, qreal length, qreal stride) {
+    const QColor ink = Theme::Ink();
+    p.save();
+    for (int leg = 0; leg < 2; ++leg) {
+        const QPointF hip(r.left() + r.width() * (leg ? 0.68 : 0.32), r.bottom() - 6);
+        const qreal swing = (leg ? -1.0 : 1.0) * std::sin(stride) * 0.55;
+        const QPointF foot = hip + QPointF(std::sin(swing) * length, std::cos(swing) * length);
+        p.setPen(QPen(ink, 7, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(hip, foot);
+        p.setPen(Qt::NoPen);
+        p.setBrush(ink);
+        p.drawEllipse(QRectF(foot.x() - 9, foot.y() - 4, 18, 9));
+    }
+    p.restore();
+}
+
 void PaintBubble(QPainter& p, const QRectF& r, const QColor& color) {
     p.save();
     p.setPen(QPen(color, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
@@ -375,6 +393,27 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
     music_timer.setSingleShot(true);
     music_timer.setInterval(700);
     connect(&music_timer, &QTimer::timeout, this, &Home::PlayChosenMusic);
+    hold_timer.setSingleShot(true);
+    hold_timer.setInterval(550);
+    connect(&hold_timer, &QTimer::timeout, this, [this] {
+        const int tile = hold_tile;
+        const HoldSource source = hold_source;
+        CancelHold();
+        if (tile < 0 || tile != selected || (source == HoldSource::Pad && !PadAHeld())) {
+            return;
+        }
+        StartEditing();
+        // The held tile is picked up straight away, unless it is the first, which stays put.
+        carrying = tile != 0;
+        mouse_dragging = carrying && source == HoldSource::Mouse;
+        drag_pos = press_pos;
+    });
+    hold_poll.setInterval(30);
+    connect(&hold_poll, &QTimer::timeout, this, [this] {
+        if (hold_source == HoldSource::Pad && !PadAHeld()) {
+            HoldReleased();
+        }
+    });
     connect(&rebuild_timer, &QTimer::timeout, this, &Home::Rebuild);
     auto* model = games->GetModel();
     connect(model, &QAbstractItemModel::rowsInserted, this, &Home::ScheduleRebuild);
@@ -516,12 +555,23 @@ void Home::Rebuild() {
         recent.push_back(PathKey(file));
     }
     const QString current = current_path.isEmpty() ? QString{} : PathKey(current_path);
-    const auto order = Order::Arrange(paths, recent, current,
-                                      UISettings::values.channel_auto_order.GetValue(),
-                                      [&](int a, int b) {
-                                          return QString::localeAwareCompare(found[a].title,
-                                                                             found[b].title) < 0;
-                                      });
+    const auto by_title = [&](int a, int b) {
+        return QString::localeAwareCompare(found[a].title, found[b].title) < 0;
+    };
+    const bool auto_order = UISettings::values.channel_auto_order.GetValue();
+    const QStringList custom_list = auto_order ? QStringList{} : Art::CustomOrder();
+    std::vector<int> order;
+    if (!custom_list.isEmpty()) {
+        // Arranged by hand: the game being played or suspended, else the last played, stays
+        // first; the rest keep their places.
+        const std::vector<QString> custom(custom_list.begin(), custom_list.end());
+        const QString pinned = !current.isEmpty() ? current
+                               : recent.empty()   ? QString{}
+                                                  : recent.front();
+        order = Order::ArrangeCustom(paths, custom, pinned, by_title);
+    } else {
+        order = Order::Arrange(paths, recent, current, auto_order, by_title);
+    }
     QList<Tile> next;
     next.reserve(found.size());
     for (const int index : order) {
@@ -718,11 +768,14 @@ void Home::StartIntro() {
         return;
     }
     shown = true;
-    intro_page = new Intro(LogoRect(), this);
-    intro_page->setGeometry(rect());
+    // Its own see-through window over the desktop; the Lichii window fades in under it.
+    intro_page = new Intro(window(), [this] {
+        const QRect real = Canvas::ToReal(this, LogoRect());
+        return QRectF(mapToGlobal(real.topLeft()), QSizeF(real.size()));
+    });
     connect(intro_page, &Intro::Finished, this, [this] {
         if (intro_page) {
-            Motion::FadeOutAndDelete(intro_page, 220);
+            intro_page->deleteLater();
             intro_page = nullptr;
         }
         Quiet();
@@ -733,7 +786,6 @@ void Home::StartIntro() {
     });
     intro_page->show();
     intro_page->raise();
-    intro_page->setFocus(Qt::OtherFocusReason);
 }
 
 bool Home::HasOverlay() const {
@@ -769,6 +821,7 @@ void Home::Select(int index) {
     if (new_page != page) {
         slide_from = new_page > page ? 1 : -1;
         page = new_page;
+        PageChanged();
         slide.setDuration(Motion::Ms(220));
         slide.start();
     }
@@ -802,6 +855,7 @@ void Home::PageBy(int delta) {
     }
     slide_from = next > page ? 1 : -1;
     page = next;
+    PageChanged();
     slide.setDuration(Motion::Ms(220));
     slide.start();
     const int entry = Grid::EnterPage(page, selected % Grid::PageSize(shape),
@@ -841,7 +895,7 @@ void Home::Activate() {
         break;
     case Zone::Grid:
         if (selected >= 0 && selected < tiles.size() &&
-            selected / Grid::PageSize(Shape()) == page) {
+            selected / Grid::PageSize(Shape()) == page && !IsGone(selected)) {
             OpenBanner(selected);
         }
         break;
@@ -1050,7 +1104,7 @@ bool Home::event(QEvent* event) {
         Music::Refresh();
     }
     // Escape belongs to the open banner or panel, not to leaving full screen.
-    if (IsEscape(event) && HasOverlay()) {
+    if (IsEscape(event) && (HasOverlay() || editing)) {
         event->accept();
         return true;
     }
@@ -1065,6 +1119,89 @@ void Home::keyPressEvent(QKeyEvent* event) {
     const auto shape = Shape();
     const int count = static_cast<int>(tiles.size());
     const int page_size = Grid::PageSize(shape);
+
+    if (event->key() == Qt::Key_P && !event->isAutoRepeat() && !editing) {
+        // A random antic or TV effect, at will.
+        StartAntic(effect_clock.elapsed(), true);
+        event->accept();
+        return;
+    }
+
+    if (editing) {
+        // Rearranging: the d-pad moves the carried tile (or the focus), A picks up and puts
+        // down, B or Escape finishes.
+        if (event->isAutoRepeat() && IsActivation(event)) {
+            event->accept();
+            return;
+        }
+        int to = selected;
+        switch (event->key()) {
+        case Qt::Key_Left:
+            to = selected - 1;
+            break;
+        case Qt::Key_Right:
+            to = selected + 1;
+            break;
+        case Qt::Key_Up:
+            to = selected - shape.columns;
+            break;
+        case Qt::Key_Down:
+            to = selected + shape.columns;
+            break;
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+        case Qt::Key_Space:
+            if (selected == 0) {
+                Sounds::Hover(); // The first tile stays first.
+            } else {
+                carrying = !carrying;
+                mouse_dragging = false;
+                Sounds::Click();
+                if (!carrying) {
+                    SaveOrder();
+                }
+            }
+            update();
+            event->accept();
+            return;
+        case Qt::Key_Escape:
+        case Qt::Key_Backspace:
+            StopEditing();
+            event->accept();
+            return;
+        default:
+            QWidget::keyPressEvent(event);
+            return;
+        }
+        if (count > 0) {
+            if (carrying) {
+                MoveCarried(std::clamp(to, 1, count - 1));
+            } else {
+                Select(std::clamp(to, 0, count - 1));
+                NoteFocus();
+            }
+        }
+        event->accept();
+        return;
+    }
+
+    // A press on a tile waits to see whether it is held (rearranging) or let go (open it).
+    if (IsActivation(event) && zone == Zone::Grid) {
+        if (event->isAutoRepeat()) {
+            event->accept();
+            return;
+        }
+        if (selected >= 0 && selected < count && selected / page_size == page &&
+            !IsGone(selected)) {
+            // Keys the controller sends are made here, not by the system.
+            StartHold(selected, event->spontaneous() ? HoldSource::Key : HoldSource::Pad);
+            event->accept();
+            return;
+        }
+    }
+    if (hold_source != HoldSource::None) {
+        CancelHold();
+    }
     const int slot = selected % page_size;
     const int row = slot / shape.columns;
     // The tile to land on when the focus comes back into the grid; -1 when the page is empty.
@@ -1230,6 +1367,32 @@ void Home::mouseMoveEvent(QMouseEvent* event) {
     // The real mouse is player 1; the pointer layer marks its own events with the player.
     focus_player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
     const QPoint pos = Canvas::Map(this, event->position());
+    if (hold_source == HoldSource::Mouse &&
+        QLineF(press_pos, QPointF(pos)).length() > 14) {
+        // Moved away before it counted as a hold.
+        CancelHold();
+    }
+    if (editing && mouse_dragging) {
+        // The carried tile follows the mouse and takes the place it is over; over an arrow it
+        // turns the page now and then.
+        drag_pos = pos;
+        const qint64 now = effect_clock.elapsed();
+        if (const int over = TileAt(pos); over >= 1 && over != selected) {
+            MoveCarried(over);
+        } else if (now - drag_page_turn > 800 &&
+                   (ArrowRect(true).adjusted(-20, -60, 20, 60).contains(pos) ||
+                    ArrowRect(false).adjusted(-20, -60, 20, 60).contains(pos))) {
+            drag_page_turn = now;
+            const bool left = ArrowRect(true).adjusted(-20, -60, 20, 60).contains(pos);
+            const int page_size = Grid::PageSize(Shape());
+            const int target = left ? page * page_size - 1 : (page + 1) * page_size;
+            if (target >= 1 && target < tiles.size()) {
+                MoveCarried(target);
+            }
+        }
+        update();
+        return;
+    }
     bool over = true;
     if (const int tile = TileAt(pos); tile >= 0) {
         Select(tile);
@@ -1261,10 +1424,29 @@ void Home::mousePressEvent(QMouseEvent* event) {
     }
     const QPoint pos = Canvas::Map(this, event->position());
     const auto settle = qScopeGuard([this] { last_focus_key = FocusKey(); });
+    if (editing) {
+        // A tile is picked up and dragged; anywhere else finishes rearranging.
+        const int tile = TileAt(pos);
+        if (tile >= 1 && !IsGone(tile)) {
+            Select(tile);
+            carrying = true;
+            mouse_dragging = true;
+            drag_pos = pos;
+            Sounds::Click();
+            update();
+        } else if (tile != 0) {
+            StopEditing();
+        }
+        return;
+    }
     if (const int tile = TileAt(pos); tile >= 0) {
-        Sounds::Click();
+        if (IsGone(tile)) {
+            return;
+        }
+        // Opened when let go; held, it starts rearranging.
         Select(tile);
-        OpenBanner(tile);
+        press_pos = pos;
+        StartHold(tile, HoldSource::Mouse);
     } else if (const int button = BarButtonAt(pos); button >= 0) {
         Sounds::Click();
         bar_selected = button;
@@ -1287,6 +1469,306 @@ void Home::mousePressEvent(QMouseEvent* event) {
     }
 }
 
+void Home::mouseReleaseEvent(QMouseEvent* event) {
+    if (event->button() != Qt::LeftButton) {
+        return;
+    }
+    if (hold_source == HoldSource::Mouse) {
+        HoldReleased();
+        return;
+    }
+    if (editing && mouse_dragging) {
+        // Put down where it is.
+        mouse_dragging = false;
+        carrying = false;
+        Sounds::Click();
+        SaveOrder();
+        update();
+    }
+}
+
+void Home::keyReleaseEvent(QKeyEvent* event) {
+    if (IsActivation(event) && !event->isAutoRepeat() && hold_source == HoldSource::Key) {
+        HoldReleased();
+        event->accept();
+        return;
+    }
+    QWidget::keyReleaseEvent(event);
+}
+
+void Home::StartHold(int tile, HoldSource source) {
+    hold_tile = tile;
+    hold_source = source;
+    hold_timer.start();
+    if (source == HoldSource::Pad) {
+        hold_poll.start();
+    }
+}
+
+void Home::CancelHold() {
+    hold_timer.stop();
+    hold_poll.stop();
+    hold_tile = -1;
+    hold_source = HoldSource::None;
+}
+
+void Home::HoldReleased() {
+    const int tile = hold_tile;
+    CancelHold();
+    if (tile >= 0 && tile == selected && zone == Zone::Grid) {
+        Activate();
+        last_focus_key = FocusKey();
+    }
+}
+
+bool Home::PadAHeld() const {
+    for (const auto id : {Core::HID::NpadIdType::Player1, Core::HID::NpadIdType::Handheld}) {
+        if (const auto* controller = hid_core.GetEmulatedController(id);
+            controller != nullptr &&
+            controller->GetButtonsValues()[Settings::NativeButton::A].value) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void Home::StartEditing() {
+    if (editing) {
+        return;
+    }
+    editing = true;
+    carrying = false;
+    mouse_dragging = false;
+    // Effects and antics on the tiles stop while they are being moved.
+    effects.clear();
+    if (antic.kind == Antic::Kind::Walk || antic.kind == Antic::Kind::Hinge) {
+        antic = {};
+    }
+    Sounds::Click();
+    zone = Zone::Grid;
+    update();
+}
+
+void Home::StopEditing() {
+    if (!editing) {
+        return;
+    }
+    if (carrying) {
+        SaveOrder();
+    }
+    editing = false;
+    carrying = false;
+    mouse_dragging = false;
+    Sounds::Click();
+    update();
+}
+
+void Home::MoveCarried(int to) {
+    const int count = static_cast<int>(tiles.size());
+    if (count < 2) {
+        return;
+    }
+    to = std::clamp(to, 1, count - 1);
+    if (to == selected || selected < 1) {
+        return;
+    }
+    tiles.move(selected, to);
+    // Moves the focus (and the page) along with it.
+    const int from = selected;
+    selected = -1;
+    Select(to);
+    if (from != to) {
+        Sounds::Hover();
+    }
+    // Saved as it goes, so a refresh of the list keeps the new place.
+    SaveOrder();
+    update();
+}
+
+void Home::SaveOrder() {
+    // Arranging by hand turns off ordering by last played (the first tile still follows it).
+    const bool was_auto = UISettings::values.channel_auto_order.GetValue();
+    UISettings::values.channel_auto_order = false;
+    QStringList order;
+    order.reserve(tiles.size());
+    for (const auto& tile : tiles) {
+        order.push_back(PathKey(tile.path));
+    }
+    Art::SetCustomOrder(order);
+    if (was_auto) {
+        emit OrderChanged();
+    }
+}
+
+bool Home::IsGone(int index) const {
+    if (index < 0 || index >= tiles.size()) {
+        return false;
+    }
+    const QString& path = tiles[index].path;
+    return path == missing_path ||
+           ((antic.kind == Antic::Kind::Walk || antic.kind == Antic::Kind::Hinge) &&
+            antic.path == path);
+}
+
+void Home::PageChanged() {
+    // A tile that walked or fell off is back when its page shows again.
+    const int page_size = Grid::PageSize(Shape());
+    for (const QString* path : {&missing_path, &antic.path}) {
+        if (path->isEmpty()) {
+            continue;
+        }
+        int index = -1;
+        for (int i = 0; i < tiles.size(); ++i) {
+            if (tiles[i].path == *path) {
+                index = i;
+                break;
+            }
+        }
+        if (index < 0 || index / page_size != page) {
+            if (path == &antic.path) {
+                if (antic.kind == Antic::Kind::Walk || antic.kind == Antic::Kind::Hinge) {
+                    antic = {};
+                }
+            } else {
+                missing_path.clear();
+            }
+        }
+    }
+}
+
+namespace {
+// Only one tile goes missing per start of Lichii.
+bool missing_used = false;
+
+constexpr qint64 AnticLength(int kind) {
+    return kind == 3 ? 3300 : 3400; // Hinge; the logo fall and the walk.
+}
+
+qreal SmoothStep(qreal x) {
+    x = std::clamp(x, 0.0, 1.0);
+    return x * x * (3 - 2 * x);
+}
+} // namespace
+
+void Home::StartTileAntic(Antic::Kind kind, qint64 now) {
+    // A tile on the page other than the focused (and the first, which is the game in play).
+    const int page_size = Grid::PageSize(Shape());
+    QList<int> choices;
+    for (int slot = 0; slot < page_size; ++slot) {
+        const int index = page * page_size + slot;
+        if (index < tiles.size() && index != 0 && !(zone == Zone::Grid && index == selected) &&
+            tiles[index].path != missing_path) {
+            choices.push_back(index);
+        }
+    }
+    if (choices.isEmpty()) {
+        return;
+    }
+    const int index = choices[QRandomGenerator::global()->bounded(static_cast<int>(choices.size()))];
+    antic.kind = kind;
+    antic.start = now;
+    antic.path = tiles[index].path;
+    // Walks off to the nearer side; hinges on a random top corner.
+    const qreal centre = TileRect(index % page_size).center().x();
+    antic.side = kind == Antic::Kind::Walk
+                     ? (centre < Canvas::Width(this) / 2 ? -1 : 1)
+                     : (QRandomGenerator::global()->bounded(2) == 0 ? -1 : 1);
+    missing_used = true;
+    effects.remove(antic.path);
+}
+
+void Home::StartAntic(qint64 now, bool at_will) {
+    if (antic.kind != Antic::Kind::None || editing || HasOverlay() || !isVisible()) {
+        return;
+    }
+    auto* random = QRandomGenerator::global();
+    // The choices: the logo falls, a tile walks off, a tile falls off its hinge, or a TV effect.
+    QList<int> kinds{0, 3};
+    if (!missing_used) {
+        kinds << 1 << 2;
+    }
+    int pick;
+    if (at_will) {
+        pick = kinds[random->bounded(static_cast<int>(kinds.size()))];
+    } else {
+        const int roll = random->bounded(100);
+        pick = roll < 14 ? 0 : (!missing_used && roll < 22) ? (roll < 18 ? 1 : 2) : 3;
+    }
+    switch (pick) {
+    case 0:
+        antic.kind = Antic::Kind::LogoFall;
+        antic.start = now;
+        antic.path.clear();
+        break;
+    case 1:
+        StartTileAntic(Antic::Kind::Walk, now);
+        break;
+    case 2:
+        StartTileAntic(Antic::Kind::Hinge, now);
+        break;
+    default: {
+        const int page_size = Grid::PageSize(Shape());
+        QStringList keys;
+        for (int slot = 0; slot < page_size; ++slot) {
+            const int index = page * page_size + slot;
+            if (index < tiles.size()) {
+                if (!(zone == Zone::Grid && index == selected) &&
+                    tiles[index].path != missing_path) {
+                    keys.push_back(tiles[index].path);
+                }
+            } else {
+                keys.push_back(QStringLiteral("#slot%1").arg(slot));
+            }
+        }
+        if (!keys.isEmpty()) {
+            StartEffect(keys[random->bounded(static_cast<int>(keys.size()))], now);
+        }
+        break;
+    }
+    }
+    effect_timer.setInterval(33);
+    update();
+}
+
+void Home::AnticTransform(const QRectF& r, qint64 now, QTransform& transform, qreal& legs,
+                          qreal& stride) const {
+    const qreal u = static_cast<qreal>(now - antic.start);
+    if (antic.kind == Antic::Kind::Walk) {
+        // Legs grow, then it strolls off the side of the screen, bobbing with each step.
+        legs = 46 * SmoothStep(u / 600);
+        qreal dx = 0;
+        if (u > 600) {
+            const qreal v = std::clamp((u - 600) / 2800, 0.0, 1.0);
+            const qreal distance = antic.side > 0 ? Canvas::Width(this) - r.left() + 80
+                                                  : r.right() + 80;
+            dx = antic.side * distance * v;
+            stride = (u - 600) * 0.016;
+        }
+        const qreal bob = -std::abs(std::sin(stride)) * 8;
+        transform.translate(dx, -legs * 0.85 + bob);
+    } else if (antic.kind == Antic::Kind::Hinge) {
+        // Rattles loose, swings down from one top corner, then drops off the bottom.
+        const QPointF pivot = antic.side > 0 ? r.topRight() : r.topLeft();
+        const qreal sign = antic.side > 0 ? -1.0 : 1.0;
+        qreal angle = 0;
+        qreal fall = 0;
+        constexpr qreal Hang = 80;
+        if (u < 700) {
+            angle = 3.0 * std::sin(u * 0.09) * (u / 700);
+        } else if (u < 2300) {
+            const qreal v = (u - 700) / 1600;
+            angle = Hang * (1 - std::exp(-4 * v) * std::cos(9 * v));
+        } else {
+            const qreal w = std::clamp((u - 2300) / 1000, 0.0, 1.0);
+            angle = Hang * (1 - std::exp(-4.0) * std::cos(9.0)) + 50 * w;
+            fall = (Canvas::Height(this) - r.top() + r.height() * 1.5) * w * w;
+        }
+        transform.translate(pivot.x(), pivot.y() + fall);
+        transform.rotate(sign * angle);
+        transform.translate(-pivot.x(), -pivot.y());
+    }
+}
+
 void Home::wheelEvent(QWheelEvent* event) {
     const int delta = event->angleDelta().y() != 0 ? event->angleDelta().y()
                                                    : event->angleDelta().x();
@@ -1302,8 +1784,7 @@ void Home::resizeEvent(QResizeEvent* event) {
     for (QWidget* overlay : {static_cast<QWidget*>(banner.data()),
                              static_cast<QWidget*>(controllers.data()),
                              static_cast<QWidget*>(users.data()),
-                             static_cast<QWidget*>(multiplayer.data()),
-                             static_cast<QWidget*>(intro_page.data())}) {
+                             static_cast<QWidget*>(multiplayer.data())}) {
         if (overlay != nullptr) {
             overlay->setGeometry(rect());
         }
@@ -1322,6 +1803,8 @@ void Home::hideEvent(QHideEvent* event) {
     music_timer.stop();
     Music::SetGame(0);
     Music::SetHome(false);
+    CancelHold();
+    StopEditing();
 }
 
 void Home::PlayChosenMusic() {
@@ -1456,12 +1939,33 @@ void Home::TickEffects() {
             ++it;
         }
     }
+    if (antic.kind != Antic::Kind::None) {
+        if (now >= antic.start + AnticLength(static_cast<int>(antic.kind))) {
+            if (antic.kind == Antic::Kind::Walk || antic.kind == Antic::Kind::Hinge) {
+                // Gone until its page is left.
+                missing_path = antic.path;
+            }
+            antic = {};
+            update();
+        } else {
+            any_active = true;
+        }
+    }
+    if (editing) {
+        any_active = true; // The tiles shake.
+    }
     if (next_effect_at < 0) {
         next_effect_at = now + EffectEvery;
     }
     if (now >= next_effect_at) {
         next_effect_at = now + EffectEvery;
         if (!any_active && isVisible() && !HasOverlay() &&
+            slide.state() != QAbstractAnimation::Running &&
+            QRandomGenerator::global()->bounded(100) < 26) {
+            // Now and then an antic instead of a TV effect.
+            StartAntic(now, false);
+            any_active = antic.kind != Antic::Kind::None || !effects.isEmpty();
+        } else if (!any_active && isVisible() && !HasOverlay() &&
             slide.state() != QAbstractAnimation::Running) {
             // One set on the page, picked at random; the focused tile stays still so its art is
             // easy to see.
@@ -1569,8 +2073,9 @@ void Home::paintEvent(QPaintEvent*) {
 
         const QRectF logo = LogoRect();
         const qreal logo_size = logo.width();
-        // While the startup animation runs, its own logo flies into this place.
-        if (!intro_page) {
+        // While the startup animation runs, its own logo flies into this place; a falling logo
+        // is drawn last, over everything.
+        if (!intro_page && antic.kind != Antic::Kind::LogoFall) {
             p.drawPixmap(logo.toRect(),
                          QIcon(QStringLiteral(":/img/lichii.ico"))
                              .pixmap(QSize(int(logo_size), int(logo_size)),
@@ -1599,7 +2104,57 @@ void Home::paintEvent(QPaintEvent*) {
     p.save();
     p.translate(offset, 0);
     const QFont name_font = Spotlight::Font(15, 650);
+    // One tile with its TV effect, moved by `transform` (shaking, carried, walking, hanging).
+    const auto paint_tile = [&](int index, QRectF r, bool focus, const QTransform& transform,
+                                qreal legs, qreal stride) {
+        const Tile& tile = tiles[index];
+        TileEffect::Kind kind = TileEffect::Kind::None;
+        qreal progress = 0;
+        if (const auto it = effects.constFind(tile.path); it != effects.cend() && !focus &&
+                                                          it->kind != TileEffect::Kind::None &&
+                                                          it->duration > 0) {
+            kind = it->kind;
+            progress = std::clamp(static_cast<qreal>(now - it->start) / it->duration, 0.0, 1.0);
+        }
+        p.save();
+        p.setTransform(transform, true);
+        if (legs > 0) {
+            PaintLegs(p, r, legs, stride);
+        }
+        // A shivering tile also nudges its frame a little.
+        QRectF frame_rect = r;
+        if (kind == TileEffect::Kind::Wobble) {
+            frame_rect.translate(std::sin(progress * 5 * std::numbers::pi) * 1.5 *
+                                     std::sin(progress * std::numbers::pi),
+                                 0);
+        }
+        const bool suspended = !suspended_path.isEmpty() && tile.path == suspended_path;
+        const QColor edge = focus       ? focus_color
+                            : suspended ? Theme::PlayerColor(0).darker(130)
+                                        : Theme::GlassEdge();
+        Theme::PaintGlass(p, frame_rect, 18, Theme::Glass(), edge,
+                          focus ? 4.0 : suspended ? 2.5 : 1.5);
+        PaintArtWithEffect(p, frame_rect.adjusted(7, 7, -7, -7), tile, 13,
+                           suspended ? suspended_frame : QImage{}, kind, progress,
+                           (devicePixelRatioF() * Canvas::Scale(this)));
+        if (suspended) {
+            const QString badge = tr("Suspended");
+            p.setFont(Spotlight::Font(12, 700));
+            const qreal bw = p.fontMetrics().horizontalAdvance(badge) + 20;
+            const QRectF b(r.left() + 14, r.top() + 14, bw, 24);
+            p.setPen(Qt::NoPen);
+            p.setBrush(Theme::PlayerColor(0));
+            p.drawRoundedRect(b, 12, 12);
+            p.setPen(Qt::white);
+            p.drawText(b, Qt::AlignCenter, badge);
+        }
+        p.restore();
+    };
     QRectF selected_rect;
+    int lifted = -1;
+    QRectF lifted_rect;
+    QTransform lifted_transform;
+    QList<int> walkers; // Walking or hanging tiles, drawn over the others.
     for (int slot = 0; slot < page_size; ++slot) {
         const int index = page * page_size + slot;
         QRectF r = TileRect(slot);
@@ -1616,8 +2171,19 @@ void Home::paintEvent(QPaintEvent*) {
             continue;
         }
         const Tile& tile = tiles[index];
+        const bool walking = (antic.kind == Antic::Kind::Walk ||
+                              antic.kind == Antic::Kind::Hinge) &&
+                             antic.path == tile.path;
+        if (tile.path == missing_path || walking) {
+            // An empty set where the tile was.
+            Theme::PaintGlass(p, r, 18, Theme::Placeholder(), Theme::GlassEdge(), 1.2);
+            if (walking) {
+                walkers.push_back(index);
+            }
+            continue;
+        }
         const bool focus = zone == Zone::Grid && index == selected;
-        if (focus) {
+        if (focus && !editing) {
             const qreal g = grow.state() == QAbstractAnimation::Running
                                 ? grow.currentValue().toReal()
                                 : 1.0;
@@ -1626,43 +2192,41 @@ void Home::paintEvent(QPaintEvent*) {
                            r.height() * d / 2);
             selected_rect = r;
         }
-        TileEffect::Kind kind = TileEffect::Kind::None;
-        qreal progress = 0;
-        if (const auto it = effects.constFind(tile.path); it != effects.cend() && !focus &&
-                                                          it->kind != TileEffect::Kind::None &&
-                                                          it->duration > 0) {
-            kind = it->kind;
-            progress = std::clamp(static_cast<qreal>(now - it->start) / it->duration, 0.0, 1.0);
+        QTransform transform;
+        if (editing && index != 0) {
+            const QPointF c = r.center();
+            if (carrying && index == selected) {
+                // Lifted a little; with the mouse it follows the pointer. Drawn last, on top.
+                const QPointF to = mouse_dragging ? drag_pos : c;
+                transform.translate(to.x(), to.y());
+                transform.scale(1.1, 1.1);
+                transform.rotate(2.5 * std::sin(now * 0.02));
+                transform.translate(-c.x(), -c.y());
+                lifted = index;
+                lifted_rect = r;
+                lifted_transform = transform;
+                continue;
+            }
+            // Every tile shakes, each a little out of step with the others.
+            transform.translate(c.x(), c.y());
+            transform.rotate(1.8 * std::sin(now * 0.028 + index * 1.7));
+            transform.translate(-c.x(), -c.y());
         }
-        // A shivering tile also nudges its frame a little.
-        QRectF frame_rect = r;
-        if (kind == TileEffect::Kind::Wobble) {
-            frame_rect.translate(std::sin(progress * 5 * std::numbers::pi) * 1.5 *
-                                     std::sin(progress * std::numbers::pi),
-                                 0);
-        }
-        const bool suspended = !suspended_path.isEmpty() && tile.path == suspended_path;
-        const QColor edge = focus       ? focus_color
-                            : suspended ? Theme::PlayerColor(0).darker(130)
-                                        : Theme::GlassEdge();
-        Theme::PaintGlass(p, frame_rect, 18, Theme::Glass(), edge, focus ? 4.0 : suspended ? 2.5 : 1.5);
-        PaintArtWithEffect(p, frame_rect.adjusted(7, 7, -7, -7), tile, 13,
-                           suspended ? suspended_frame : QImage{}, kind, progress,
-                           (devicePixelRatioF() * Canvas::Scale(this)));
-        if (suspended) {
-            const QString badge = tr("Suspended");
-            p.setFont(Spotlight::Font(12, 700));
-            const qreal bw = p.fontMetrics().horizontalAdvance(badge) + 20;
-            const QRectF b(r.left() + 14, r.top() + 14, bw, 24);
-            p.setPen(Qt::NoPen);
-            p.setBrush(Theme::PlayerColor(0));
-            p.drawRoundedRect(b, 12, 12);
-            p.setPen(Qt::white);
-            p.drawText(b, Qt::AlignCenter, badge);
-        }
+        paint_tile(index, r, focus, transform, 0, 0);
+    }
+    for (const int index : walkers) {
+        QTransform transform;
+        qreal legs = 0;
+        qreal stride = 0;
+        const QRectF r = TileRect(index % page_size);
+        AnticTransform(r, now, transform, legs, stride);
+        paint_tile(index, r, false, transform, legs, stride);
+    }
+    if (lifted >= 0) {
+        paint_tile(lifted, lifted_rect, true, lifted_transform, 0, 0);
     }
     // The focused tile's name sits on a label below it.
-    if (!selected_rect.isNull() && selected >= 0 && selected < tiles.size()) {
+    if (!editing && !selected_rect.isNull() && selected >= 0 && selected < tiles.size()) {
         p.setFont(name_font);
         const QString name = p.fontMetrics().elidedText(tiles[selected].title, Qt::ElideRight,
                                                         static_cast<int>(selected_rect.width() * 1.4));
@@ -1758,6 +2322,47 @@ void Home::paintEvent(QPaintEvent*) {
         p.drawText(r, Qt::AlignCenter,
                    p.fontMetrics().elidedText(BarLabel(i), Qt::ElideRight,
                                               static_cast<int>(r.width() - 12)));
+    }
+
+    if (editing) {
+        const QRectF hint(0, GridArea().bottom() + 40, Canvas::Width(this), 26);
+        p.setPen(Theme::Ink());
+        p.setFont(Spotlight::Font(15, 650));
+        p.drawText(hint, Qt::AlignCenter,
+                   carrying ? tr("Move the tile with the d-pad or drag it. A puts it down.")
+                            : tr("Rearranging: A picks a tile up. B or Esc when done. The first "
+                                 "tile stays first."));
+    }
+
+    // The falling logo: drops like an apple, then floats slowly back down into place.
+    if (antic.kind == Antic::Kind::LogoFall && !intro_page) {
+        const QRectF logo = LogoRect();
+        const qreal u = static_cast<qreal>(now - antic.start);
+        p.save();
+        bool visible = true;
+        if (u < 1000) {
+            const qreal t = u / 1000;
+            const qreal drop = (Canvas::Height(this) - logo.top() + 80) * t * t;
+            p.translate(logo.center() + QPointF(30 * t, drop));
+            p.rotate(60 * t * t);
+            p.translate(-logo.center());
+        } else if (u < 1500) {
+            visible = false;
+        } else {
+            const qreal v =
+                QEasingCurve(QEasingCurve::OutCubic).valueForProgress(std::min(1.0, (u - 1500) / 1900));
+            const qreal from = -(logo.bottom() + 40);
+            p.translate(logo.center() + QPointF(0, from * (1 - v)));
+            p.rotate(8 * std::sin(v * 3 * std::numbers::pi) * (1 - v));
+            p.translate(-logo.center());
+        }
+        if (visible) {
+            const QPixmap image = QIcon(QStringLiteral(":/img/lichii.ico"))
+                                      .pixmap(QSize(int(logo.width()), int(logo.height())),
+                                              devicePixelRatioF() * Canvas::Scale(this));
+            p.drawPixmap(logo, image, QRectF(image.rect()));
+        }
+        p.restore();
     }
 }
 

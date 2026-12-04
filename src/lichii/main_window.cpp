@@ -5252,6 +5252,8 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
                         [this] { config->SaveAllValues(); });
                 connect(channel_home, &Channel::Home::UsersChanged, this,
                         [this] { config->SaveAllValues(); });
+                connect(channel_home, &Channel::Home::OrderChanged, this,
+                        [this] { config->SaveAllValues(); });
                 connect(channel_home, &Channel::Home::AddFolderRequested, this,
                         &MainWindow::OnGameListAddDirectory);
                 connect(channel_home, &Channel::Home::MultiplayerRequested, this,

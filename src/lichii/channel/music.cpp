@@ -10,11 +10,13 @@
 #include <vector>
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include "lichii/channel/channel_art.h"
@@ -200,7 +202,12 @@ bool Mci(const QString&) {
 // One looping track played through MCI.
 class Track {
 public:
-    explicit Track(QString alias_, int volume_) : alias(std::move(alias_)), volume(volume_) {}
+    // fade_ms: how long the volume takes to rise each time the track starts or resumes.
+    Track(QString alias_, int volume_, int fade_ms_)
+        : alias(std::move(alias_)), volume(volume_), fade_ms(fade_ms_) {
+        fade.setInterval(50);
+        QObject::connect(&fade, &QTimer::timeout, [this] { StepFade(); });
+    }
 
     const QString& Path() const {
         return path;
@@ -214,21 +221,27 @@ public:
                 return;
             }
             path = file;
-            Mci(QStringLiteral("setaudio %1 volume to %2").arg(alias).arg(volume));
         }
         if (!playing) {
+            SetVolume(fade_ms > 0 ? 0 : volume);
             playing = Mci(QStringLiteral("play %1 repeat").arg(alias));
+            if (playing && fade_ms > 0) {
+                fade_clock.start();
+                fade.start();
+            }
         }
     }
 
     void Pause() {
         if (playing) {
+            fade.stop();
             Mci(QStringLiteral("pause %1").arg(alias));
             playing = false;
         }
     }
 
     void Close() {
+        fade.stop();
         if (!path.isEmpty()) {
             Mci(QStringLiteral("stop %1").arg(alias));
             Mci(QStringLiteral("close %1").arg(alias));
@@ -238,10 +251,26 @@ public:
     }
 
 private:
+    void SetVolume(int level) {
+        Mci(QStringLiteral("setaudio %1 volume to %2").arg(alias).arg(level));
+    }
+
+    // Rises slowly from silence; eased so the start is gentle.
+    void StepFade() {
+        const double t = std::clamp(fade_clock.elapsed() / static_cast<double>(fade_ms), 0.0, 1.0);
+        SetVolume(static_cast<int>(volume * t * t));
+        if (t >= 1.0) {
+            fade.stop();
+        }
+    }
+
     QString alias;
     int volume; // Out of 1000.
+    int fade_ms;
     QString path;
     bool playing = false;
+    QTimer fade;
+    QElapsedTimer fade_clock;
 };
 
 class Player final : public QObject {
@@ -305,8 +334,8 @@ private:
         watcher->setFuture(QtConcurrent::run([path] { return WriteAmbient(path); }));
     }
 
-    Track menu_track{QStringLiteral("lichii_menu_music"), 280};
-    Track game_track{QStringLiteral("lichii_game_music"), 650};
+    Track menu_track{QStringLiteral("lichii_menu_music"), 280, 6000};
+    Track game_track{QStringLiteral("lichii_game_music"), 650, 1200};
     bool making = false;
 };
 

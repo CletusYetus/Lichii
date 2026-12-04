@@ -167,6 +167,24 @@ void ClearAnimated(u64 program_id, Slot slot) {
     Player::Instance().Reload();
 }
 
+QStringList CustomOrder() {
+    QFile file(Folder() + QStringLiteral("/order.txt"));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return {};
+    }
+    return QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+}
+
+void SetCustomOrder(const QStringList& paths) {
+    if (!QDir().mkpath(Folder())) {
+        return;
+    }
+    QFile file(Folder() + QStringLiteral("/order.txt"));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        file.write(paths.join(QLatin1Char('\n')).toUtf8());
+    }
+}
+
 QString MusicStem(u64 program_id) {
     return Folder() + QStringLiteral("/%1_music")
                           .arg(QString::fromStdString(fmt::format("{:016X}", program_id)));

@@ -3,21 +3,27 @@
 
 #pragma once
 
+#include <functional>
+
 #include <QPixmap>
+#include <QPointer>
 #include <QRectF>
 #include <QVariantAnimation>
 #include <QWidget>
 
 namespace Channel {
 
-// The startup animation over the Channel home: the Lichii logo pops in, shakes, then flies to
-// its place in the header as the home shows through. A key, a click or a button skips it.
+// The startup animation: the Lichii logo pops up on its own over the desktop (no window yet),
+// shakes, then flies into its place in the Channel header while the window and the home fade in.
+// A key, a click or a button skips it.
 class Intro final : public QWidget {
     Q_OBJECT
 
 public:
-    // `target` is where the header logo sits, in canvas units.
-    Intro(const QRectF& target, QWidget* parent);
+    // `window` is the Lichii window to fade in; `target` gives the header logo's place, in
+    // global (screen) coordinates, as it is now.
+    Intro(QWidget* window, std::function<QRectF()> target);
+    ~Intro() override;
 
     void Skip();
 
@@ -30,7 +36,11 @@ protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
-    QRectF target;
+    void Tick();
+    void End();
+
+    QPointer<QWidget> window;
+    std::function<QRectF()> target;
     QPixmap logo;
     QVariantAnimation clock;
     bool done = false;
