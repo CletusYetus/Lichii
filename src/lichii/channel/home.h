@@ -179,6 +179,7 @@ private:
     QTimer effect_timer;
     QElapsedTimer effect_clock;
     bool was_animating = false;
+    qint64 effects_busy_until = 0; // No other set starts an effect before this.
     qint64 last_focus_key = -1;
     Spotlight::WindowDragBar* drag_bar = nullptr;
     Spotlight::WindowDragBar* controls_bar = nullptr;

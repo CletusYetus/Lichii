@@ -237,7 +237,7 @@ void PaintWithEffect(QPainter& p, const QRectF& rect, qreal radius, const Conten
     case TileEffect::Kind::PowerCycle: {
         // The set switches off - the picture squeezes to a line, then a dot - and comes back on.
         const QPointF c = rect.center();
-        p.fillRect(rect, QColor(8, 9, 12));
+        p.fillRect(rect, Theme::Light() ? QColor(0x24, 0x28, 0x30) : QColor(8, 9, 12));
         const auto line = [&](qreal width_part, qreal thickness, int alpha) {
             p.fillRect(QRectF(c.x() - w * width_part / 2, c.y() - thickness / 2, w * width_part,
                               thickness),
@@ -287,7 +287,7 @@ void PaintArtWithEffect(QPainter& p, const QRectF& rect, const Tile& tile, qreal
 
 // What an empty slot shows while its set flickers: a dim grey screen with faint snow.
 void PaintEmptyScreen(QPainter& p, const QRectF& rect) {
-    p.fillRect(rect, Theme::Light() ? QColor(0x9a, 0xa0, 0xaa) : QColor(0x2a, 0x2d, 0x34));
+    p.fillRect(rect, Theme::Light() ? QColor(0xb4, 0xbb, 0xc6) : QColor(0x2a, 0x2d, 0x34));
     auto* random = QRandomGenerator::global();
     p.setPen(Qt::NoPen);
     const int specks = static_cast<int>(rect.width() * rect.height() / 500);
@@ -1101,9 +1101,9 @@ void Home::showEvent(QShowEvent* event) {
 
 void Home::ScheduleEffect(TileEffect& effect, qint64 now) {
     auto* random = QRandomGenerator::global();
-    // About every ten seconds on an average tile, sooner on lively ones, never on a beat.
+    // About every thirty seconds on an average tile, sooner on lively ones, never on a beat.
     const double spread = 0.6 + random->bounded(0.9);
-    effect.next = now + static_cast<qint64>(10000.0 * spread / effect.liveliness);
+    effect.next = now + static_cast<qint64>(30000.0 * spread / effect.liveliness);
 }
 
 void Home::TickEffect(const QString& key, bool still, qint64 now, bool& any_active) {
@@ -1114,7 +1114,7 @@ void Home::TickEffect(const QString& key, bool still, qint64 now, bool& any_acti
         TileEffect effect;
         // A steady character per set: some stay calm, a few are restless.
         effect.liveliness = 0.5 + (qHash(key) % 1000) / 1000.0 * 1.1;
-        effect.next = now + 1500 + random->bounded(11000);
+        effect.next = now + 3000 + random->bounded(33000);
         it = effects.insert(key, effect);
     }
     TileEffect& effect = *it;
@@ -1125,6 +1125,9 @@ void Home::TickEffect(const QString& key, bool still, qint64 now, bool& any_acti
     if (effect.kind == TileEffect::Kind::None && now >= effect.next) {
         if (still) {
             ScheduleEffect(effect, now);
+        } else if (now < effects_busy_until) {
+            // Only one set acts up at a time: this one waits its turn.
+            effect.next = effects_busy_until + 1500 + random->bounded(6000);
         } else {
             const int roll = random->bounded(100);
             if (empty) {
@@ -1145,6 +1148,7 @@ void Home::TickEffect(const QString& key, bool still, qint64 now, bool& any_acti
             effect.duration = effect.kind == TileEffect::Kind::PowerCycle
                                   ? 1000 + random->bounded(500)
                                   : 300 + random->bounded(300);
+            effects_busy_until = effect.start + effect.duration + 1200;
         }
     }
     any_active = any_active || effect.kind != TileEffect::Kind::None;
@@ -1571,7 +1575,8 @@ void Banner::paintEvent(QPaintEvent*) {
 
     // The room: the Channel backdrop, a little darker, so the set stands out.
     Theme::PaintBackdrop(p, rect());
-    p.fillRect(rect(), QColor(0, 0, 0, static_cast<int>((Theme::Light() ? 25 : 70) * t)));
+    p.fillRect(rect(), Theme::Light() ? QColor(0x1a, 0x2a, 0x40, static_cast<int>(18 * t))
+                                      : QColor(0, 0, 0, static_cast<int>(70 * t)));
 
     // The set grows out of the tile it was opened from.
     const QRectF target = ScreenRect();
@@ -1630,7 +1635,7 @@ void Banner::paintEvent(QPaintEvent*) {
         QRadialGradient vignette(screen.center(), std::hypot(screen.width(), screen.height()) / 2);
         vignette.setColorAt(0.0, QColor(0, 0, 0, 0));
         vignette.setColorAt(0.65, QColor(0, 0, 0, 0));
-        vignette.setColorAt(1.0, QColor(0, 0, 0, 150));
+        vignette.setColorAt(1.0, QColor(0, 0, 0, Theme::Light() ? 95 : 150));
         p.fillRect(screen, vignette);
     }
     // A burst of static as the channel tunes in.
@@ -1869,7 +1874,7 @@ void MultiplayerPanel::mousePressEvent(QMouseEvent* event) {
 void MultiplayerPanel::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    p.fillRect(rect(), QColor(0, 0, 0, Theme::Light() ? 90 : 140));
+    p.fillRect(rect(), Theme::Light() ? QColor(0x1a, 0x2a, 0x40, 60) : QColor(0, 0, 0, 140));
     const QRectF panel = PanelRect();
     Theme::PaintGlass(p, panel, 28, Theme::Glass(), Theme::GlassEdge(), 1.5);
     const QColor focus_color =

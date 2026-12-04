@@ -525,7 +525,7 @@ void ControllersPage::paintEvent(QPaintEvent*) {
         QColor fill = Theme::Glass();
         QColor edge = active ? color : Theme::GlassEdge();
         if (!active) {
-            fill = Theme::Light() ? QColor(0xd4, 0xd8, 0xde, 170) : QColor(0x30, 0x33, 0x3a, 150);
+            fill = Theme::Light() ? QColor(0xe6, 0xea, 0xf0, 210) : QColor(0x30, 0x33, 0x3a, 150);
         }
         if (is_picked) {
             edge = Theme::Ink();

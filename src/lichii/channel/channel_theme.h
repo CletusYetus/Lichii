@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <tuple>
 
 #include <QColor>
 #include <QLinearGradient>
@@ -32,13 +33,13 @@ inline QColor PlayerColor(int player) {
 
 inline bool Light() { return Spotlight::IsLight(); }
 
-inline QColor Backdrop() { return Light() ? QColor(0xee, 0xf1, 0xf5) : QColor(0x14, 0x17, 0x1f); }
-inline QColor BackdropLow() { return Light() ? QColor(0xdd, 0xe2, 0xea) : QColor(0x0c, 0x0e, 0x14); }
+inline QColor Backdrop() { return Light() ? QColor(0xf7, 0xf9, 0xfc) : QColor(0x14, 0x17, 0x1f); }
+inline QColor BackdropLow() { return Light() ? QColor(0xe1, 0xe7, 0xef) : QColor(0x0c, 0x0e, 0x14); }
 inline QColor Ink() { return Light() ? QColor(0x2a, 0x2f, 0x3a) : QColor(0xf2, 0xf4, 0xf8); }
 inline QColor InkSoft() { return Light() ? QColor(0x5d, 0x64, 0x72) : QColor(0xa8, 0xae, 0xbc); }
-inline QColor Glass() { return Light() ? QColor(255, 255, 255, 235) : QColor(0x24, 0x28, 0x33, 235); }
-inline QColor GlassEdge() { return Light() ? QColor(0xc4, 0xcb, 0xd6) : QColor(255, 255, 255, 46); }
-inline QColor Placeholder() { return Light() ? QColor(255, 255, 255, 120) : QColor(255, 255, 255, 14); }
+inline QColor Glass() { return Light() ? QColor(255, 255, 255, 248) : QColor(0x24, 0x28, 0x33, 235); }
+inline QColor GlassEdge() { return Light() ? QColor(0xcc, 0xd4, 0xdf) : QColor(255, 255, 255, 46); }
+inline QColor Placeholder() { return Light() ? QColor(255, 255, 255, 165) : QColor(255, 255, 255, 14); }
 inline QColor Highlight() { return QColor(0x4a, 0xb8, 0xff); }
 // What the d-pad, stick or keyboard has selected: always red, player 1's colour.
 inline QColor Focus() { return PlayerColor(0); }
@@ -50,7 +51,8 @@ inline void PaintBackdrop(QPainter& painter, const QRectF& area) {
     wash.setColorAt(1.0, BackdropLow());
     painter.fillRect(area, wash);
     painter.save();
-    QColor line = Light() ? QColor(0, 0, 0, 10) : QColor(255, 255, 255, 6);
+    // Light mode: faint blue lines on white, like a TV menu; dark mode: faint white lines.
+    QColor line = Light() ? QColor(0x4a, 0x8a, 0xd0, 13) : QColor(255, 255, 255, 6);
     painter.setPen(QPen(line, 1));
     for (qreal y = area.top() + 3; y < area.bottom(); y += 6) {
         painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
@@ -65,6 +67,15 @@ inline void PaintGlass(QPainter& painter, const QRectF& rect, qreal radius, cons
     painter.setRenderHint(QPainter::Antialiasing);
     QPainterPath path;
     path.addRoundedRect(rect, radius, radius);
+    if (Light() && fill.alpha() > 200) {
+        // On the pale backdrop a soft shadow lifts the panel off the page.
+        for (const auto& [offset, grow, alpha] : {std::tuple{5.0, 2.0, 10}, std::tuple{2.0, 0.5, 16}}) {
+            QPainterPath shadow;
+            shadow.addRoundedRect(rect.adjusted(-grow, -grow + offset, grow, grow + offset),
+                                  radius + grow, radius + grow);
+            painter.fillPath(shadow, QColor(0x1a, 0x2a, 0x40, alpha));
+        }
+    }
     painter.fillPath(path, fill);
     QLinearGradient shine(rect.topLeft(), rect.bottomLeft());
     shine.setColorAt(0.0, QColor(255, 255, 255, Light() ? 90 : 34));
