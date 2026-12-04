@@ -701,8 +701,31 @@ void ControllersPage::PollPads() {
     pads_primed = true;
 }
 
+void ControllersPage::ClickCard(int card) {
+    if (card < 0) {
+        return;
+    }
+    action = -1;
+    if (picked >= 0) {
+        // Another player swaps with the selected one; the same player again lets it go.
+        selected = card;
+        Pick(card);
+        return;
+    }
+    selected = card;
+    if (editable) {
+        Pick(card); // Selected and ready to swap; the buttons below act on it too.
+    } else {
+        Sounds::Click();
+        update();
+    }
+}
+
 void ControllersPage::RunAction(int index) {
     Sounds::Click();
+    if (static_cast<Action>(index) != Action::Done) {
+        picked = -1;
+    }
     switch (static_cast<Action>(index)) {
     case Action::Connection:
         ToggleConnection(selected);
@@ -740,6 +763,22 @@ void ControllersPage::keyPressEvent(QKeyEvent* event) {
                           event->key() == Qt::Key_Space;
     if (activate && clock.elapsed() < quiet_until) {
         // The button that just joined a controller.
+        event->accept();
+        return;
+    }
+    if (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right ||
+        event->key() == Qt::Key_Up || event->key() == Qt::Key_Down) {
+        pointer_aim = false;
+    }
+    if (activate && pointer_aim && (hover_card >= 0 || hover_action >= 0)) {
+        // The pointer's A (or Enter with the mouse on something) works like a click there.
+        if (hover_card >= 0) {
+            ClickCard(hover_card);
+        } else {
+            action = hover_action;
+            RunAction(hover_action);
+        }
+        update();
         event->accept();
         return;
     }
@@ -848,7 +887,7 @@ void ControllersPage::leaveEvent(QEvent* event) {
 }
 
 void ControllersPage::mouseMoveEvent(QMouseEvent* event) {
-    // The focus follows the mouse or pointer, so the controller's A presses what it points at.
+    // Hovering only lights a player or button up; the controller's A (or a click) presses it.
     focus_player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
     const QPoint pos = Canvas::Map(this, event->position());
     const int card = CardAt(pos);
@@ -859,13 +898,10 @@ void ControllersPage::mouseMoveEvent(QMouseEvent* event) {
         }
         hover_card = card;
         hover_action = a;
-        if (card >= 0) {
-            selected = card;
-            action = -1;
-        } else if (a >= 0) {
-            action = a;
-        }
         update();
+    }
+    if (card >= 0 || a >= 0) {
+        pointer_aim = true;
     }
     setCursor(card >= 0 || a >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
 }
@@ -885,18 +921,7 @@ void ControllersPage::mousePressEvent(QMouseEvent* event) {
     }
     focus_player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
     if (const int card = CardAt(pos); card >= 0) {
-        // The first click selects a card; a click on the selected card picks it to swap, and
-        // with one picked, a click on another swaps them.
-        if (picked >= 0 || (card == selected && action < 0)) {
-            selected = card;
-            action = -1;
-            Pick(card);
-        } else {
-            selected = card;
-            action = -1;
-            Sounds::Click();
-            update();
-        }
+        ClickCard(card);
     } else if (const int a = ActionAt(pos); a >= 0) {
         action = a;
         RunAction(a);
@@ -917,10 +942,11 @@ void ControllersPage::paintEvent(QPaintEvent*) {
     p.setFont(Theme::Font(14, 550));
     const QString hint = !editable ? tr("Close the game to rearrange players.")
                          : picked >= 0
-                             ? tr("Now pick the player to swap with Player %1.").arg(picked + 1)
+                             ? tr("Player %1 selected: pick another player to swap, or use the "
+                                  "buttons below. B lets go.")
+                                   .arg(picked + 1)
                              : tr("Press a button on a controller to join. Click a player to "
-                                  "select it, click it again to swap; Enter on a free player "
-                                  "connects the keyboard.");
+                                  "select it; Enter on a free player connects the keyboard.");
     p.drawText(QRectF(0, 68, Canvas::Width(this), 24), Qt::AlignCenter, hint);
 
     const auto& players = Settings::values.players.GetValue();

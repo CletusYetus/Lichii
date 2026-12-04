@@ -16,5 +16,7 @@ void SetHome(bool showing);
 void SetGame(u64 program_id);
 // The music settings or a game's music file changed.
 void Refresh();
+// Stops and lets go of the music files, so one can be replaced; Refresh plays again.
+void Release();
 
 } // namespace Channel::Music

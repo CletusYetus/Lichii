@@ -77,6 +77,7 @@
 #include "lichii/configuration/configure_web.h"
 #include "lichii/configuration/shared_widget.h"
 #include "lichii/channel/channel_art.h"
+#include "lichii/channel/music.h"
 #include "lichii/channel/channel_theme.h"
 #include "lichii/game/artwork_image.h"
 #include "lichii/hotkeys.h"
@@ -1219,6 +1220,52 @@ void ConfigureDialog::BuildChannel(int category) {
     SettingsPage::AddRow(sound, tr("Menu music volume"),
                          tr("Channel: how loud the background music plays"),
                          QStringLiteral("speaker-high"), Color::Accent(), volume_control);
+
+    // A music file of the player's own for the home, instead of Lichii's ambience.
+    auto* music_control = new QWidget;
+    music_control->setProperty("spotlightTransparent", true);
+    auto* music_row = new QHBoxLayout(music_control);
+    music_row->setContentsMargins(0, 0, 0, 0);
+    music_row->setSpacing(8);
+    auto* music_name = SettingsPage::Text({}, 13, 600);
+    auto* choose_music = SettingsPage::Manage(tr("Upload..."));
+    auto* reset_music = SettingsPage::Manage(tr("Default"));
+    music_row->addWidget(music_name);
+    music_row->addWidget(choose_music);
+    music_row->addWidget(reset_music);
+    const auto show_music = [music_name, reset_music] {
+        const QString path = Channel::Art::MenuMusicPath();
+        music_name->setText(path.isEmpty() ? tr("Lichii's ambience") : tr("Your music file"));
+        reset_music->setEnabled(!path.isEmpty());
+    };
+    show_music();
+    connect(choose_music, &QAbstractButton::clicked, music_control, [this, show_music] {
+        const QString path = QFileDialog::getOpenFileName(
+            this, tr("Choose menu music"),
+            QStandardPaths::writableLocation(QStandardPaths::MusicLocation),
+            Channel::Art::MusicFilter());
+        if (path.isEmpty()) {
+            return;
+        }
+        Channel::Music::Release(); // The playing file can be replaced.
+        if (!Channel::Art::SetMenuMusic(path)) {
+            QMessageBox::warning(this, tr("Music not changed"),
+                                 tr("That file couldn't be copied. Choose an MP3, WAV, WMA, M4A "
+                                    "or AAC file."));
+        }
+        Channel::Music::Refresh();
+        show_music();
+    });
+    connect(reset_music, &QAbstractButton::clicked, music_control, [show_music] {
+        Channel::Music::Release();
+        Channel::Art::ClearMenuMusic();
+        Channel::Music::Refresh();
+        show_music();
+    });
+    SettingsPage::AddRow(sound, tr("Menu music file"),
+                         tr("Upload a song to play on the home instead of Lichii's ambience "
+                            "(MP3, WAV, WMA, M4A or AAC). It loops and follows the volume"),
+                         QStringLiteral("wave-sine"), Color::Accent(), music_control);
 
     channel_game_music = new QCheckBox(this);
     channel_game_music->hide();

@@ -257,6 +257,18 @@ void ClearMusic(u64 program_id) {
     }
 }
 
+QString MenuMusicPath() {
+    return Existing(Folder() + QStringLiteral("/menu_music"), MusicSuffixes);
+}
+
+bool SetMenuMusic(const QString& source) {
+    return CopyTo(Folder() + QStringLiteral("/menu_music"), MusicSuffixes, source);
+}
+
+void ClearMenuMusic() {
+    RemoveAll(Folder() + QStringLiteral("/menu_music"), MusicSuffixes);
+}
+
 QString MusicFilter() {
     return QObject::tr("Music (*.mp3 *.wav *.wma *.m4a *.aac);;All Files (*)");
 }

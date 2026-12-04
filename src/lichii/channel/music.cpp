@@ -317,12 +317,22 @@ public:
         // 50% on the slider is the level the music first came with (280 of 1000).
         menu_track.SetLevel(
             std::clamp(UISettings::values.channel_music_volume.GetValue(), 0, 100) * 280 / 50);
+        // The player's own menu music, else Lichii's ambience.
+        if (const QString own = Art::MenuMusicPath(); !own.isEmpty()) {
+            menu_track.Play(own);
+            return;
+        }
         const QString ambient = AmbientFile();
         if (QFileInfo::exists(ambient)) {
             menu_track.Play(ambient);
         } else {
             MakeAmbient(ambient);
         }
+    }
+
+    void Release() {
+        game_track.Close();
+        menu_track.Close();
     }
 
 private:
@@ -374,6 +384,10 @@ void SetGame(u64 program_id) {
 
 void Refresh() {
     Player::Instance().Update();
+}
+
+void Release() {
+    Player::Instance().Release();
 }
 
 } // namespace Channel::Music

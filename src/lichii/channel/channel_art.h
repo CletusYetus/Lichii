@@ -45,6 +45,10 @@ QString MusicPath(u64 program_id);
 // Copies a music file (MP3, WAV, WMA, M4A) for the game; replaces any earlier one.
 bool SetMusic(u64 program_id, const QString& source);
 void ClearMusic(u64 program_id);
+// The music file chosen for the Channel home instead of Lichii's own ambience; empty for none.
+QString MenuMusicPath();
+bool SetMenuMusic(const QString& source);
+void ClearMenuMusic();
 // The file dialog filter for music files.
 QString MusicFilter();
 

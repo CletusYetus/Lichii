@@ -83,6 +83,9 @@ private:
     void Shift(int direction);
     void ToggleConnection(int player);
     void RunAction(int action);
+    // A click (or the pointer's A) on a player: selects it ready to swap, or swaps with the
+    // one already selected.
+    void ClickCard(int card);
     void Apply(std::initializer_list<int> players);
     // Controllers pressing a button join; rumbles are kept going or stopped.
     void PollPads();
@@ -114,6 +117,7 @@ private:
     int picked = -1;       // Card waiting for a second pick to swap with.
     int hover_card = -1;   // Under the mouse or pointer; only highlighted, not selected.
     int hover_action = -1;
+    bool pointer_aim = false; // The mouse or pointer moved since the last d-pad or arrow key.
     int focus_player = -1; // Pointer that moved the focus last, for the highlight colour.
     bool editable = true;
 };
