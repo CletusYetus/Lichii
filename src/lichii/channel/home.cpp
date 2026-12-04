@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <numbers>
@@ -67,6 +68,16 @@ namespace {
 
 constexpr int HeaderHeight = 116; // Room for the user's picture with the name under it.
 constexpr int BarHeight = 112;
+constexpr int IconBarHeight = 96;
+constexpr qreal BarIconSize = 68;
+
+bool BarIcons() {
+    return UISettings::values.channel_bar_icons.GetValue();
+}
+
+int CurrentBarHeight() {
+    return BarIcons() ? IconBarHeight : BarHeight;
+}
 constexpr int Gap = 20;
 constexpr int ArrowSize = 56;
 
@@ -643,13 +654,25 @@ void Home::SetSuspended(const QString& path, const QImage& frame) {
 Grid::Shape Home::Shape() const {
     // Five tiles across and three down, like a wall of TV channels; a smaller window drops
     // columns and rows so every tile keeps a usable size.
+    // Settings can ask for a number of columns and rows; they still shrink to what fits.
     constexpr int MinTileWidth = 150;
     constexpr int MinTileHeight = 100;
+    constexpr int SmallestTileWidth = 70;
+    constexpr int SmallestTileHeight = 50;
     const QRectF area = GridArea();
+    const auto fit = [](qreal space, int least) {
+        return std::max(1, static_cast<int>((space + Gap) / (least + Gap)));
+    };
+    const int want_columns = UISettings::values.channel_grid_columns.GetValue();
+    const int want_rows = UISettings::values.channel_grid_rows.GetValue();
     const int columns =
-        std::clamp(static_cast<int>((area.width() + Gap) / (MinTileWidth + Gap)), 1, 5);
+        want_columns > 0
+            ? std::min(std::clamp(want_columns, 1, 6), fit(area.width(), SmallestTileWidth))
+            : std::clamp(fit(area.width(), MinTileWidth), 1, 5);
     const int rows =
-        std::clamp(static_cast<int>((area.height() + Gap) / (MinTileHeight + Gap)), 1, 3);
+        want_rows > 0
+            ? std::min(std::clamp(want_rows, 1, 4), fit(area.height(), SmallestTileHeight))
+            : std::clamp(fit(area.height(), MinTileHeight), 1, 3);
     return {columns, rows};
 }
 
@@ -689,18 +712,21 @@ QRectF Home::GridArea() const {
     // Tiles sit a little smaller than the space allows, with more room around them.
     const qreal margin_x = std::max(28.0 + ArrowSize, Canvas::Width(this) * 0.11);
     return QRectF(margin_x, HeaderHeight + 8, Canvas::Width(this) - 2 * margin_x,
-                  Canvas::Height(this) - BarHeight - HeaderHeight - 72);
+                  Canvas::Height(this) - CurrentBarHeight() - HeaderHeight - 72);
 }
 
 QRectF Home::BarArea() const {
-    return QRectF(0, Canvas::Height(this) - BarHeight, Canvas::Width(this), BarHeight);
+    const int bar_height = CurrentBarHeight();
+    return QRectF(0, Canvas::Height(this) - bar_height, Canvas::Width(this), bar_height);
 }
 
 QRectF Home::TileRect(int slot) const {
     const auto shape = Shape();
     const QRectF area = GridArea();
     const qreal tile_w = (area.width() - Gap * (shape.columns - 1)) / shape.columns;
-    const qreal tile_h = std::min(tile_w * 3 / 4,
+    const qreal shape_ratio =
+        std::clamp(UISettings::values.channel_tile_height.GetValue(), 40, 100) / 100.0;
+    const qreal tile_h = std::min(tile_w * shape_ratio,
                                   (area.height() - Gap * (shape.rows - 1)) / shape.rows);
     const qreal used_h = tile_h * shape.rows + Gap * (shape.rows - 1);
     const qreal top = area.top() + (area.height() - used_h) / 2;
@@ -742,6 +768,30 @@ QRectF Home::DiscordRect() const {
 
 QRectF Home::BarButtonRect(int button) const {
     const QRectF bar = BarArea();
+    if (BarIcons()) {
+        // Just round icons: two at each side, or spread evenly on a narrow window.
+        const qreal s = BarIconSize;
+        const qreal y = bar.center().y() - s / 2 + 2;
+        if (Compact()) {
+            const qreal each = Canvas::Width(this) / 4.0;
+            return QRectF(each * (button + 0.5) - s / 2, y, s, s);
+        }
+        const qreal margin = std::max(32.0, Canvas::Width(this) * 0.04);
+        const qreal gap = 22;
+        switch (static_cast<BarButton>(button)) {
+        case BarButton::Settings:
+            return QRectF(margin, y, s, s);
+        case BarButton::Controllers:
+            return QRectF(margin + s + gap, y, s, s);
+        case BarButton::AddFolder:
+            return QRectF(Canvas::Width(this) - margin - 2 * s - gap, y, s, s);
+        case BarButton::Multiplayer:
+            return QRectF(Canvas::Width(this) - margin - s, y, s, s);
+        case BarButton::Count:
+            break;
+        }
+        return {};
+    }
     const qreal h = 64;
     const qreal w = std::clamp(Canvas::Width(this) * 0.12, 120.0, 220.0);
     const qreal y = bar.center().y() - h / 2 + 6;
@@ -1139,6 +1189,12 @@ bool Home::event(QEvent* event) {
         if (isVisible()) {
             Art::Player::Instance().SetActive(UISettings::values.channel_animated_art.GetValue());
         }
+        // The grid size may have changed too.
+        PadBlanks();
+        if (!tiles.isEmpty() && zone == Zone::Grid) {
+            page = selected / Grid::PageSize(Shape());
+        }
+        page = std::clamp(page, 0, std::max(0, PageCount() - 1));
         update();
     }
     // Escape belongs to the open banner or panel, not to leaving full screen.
@@ -2443,8 +2499,10 @@ void Home::paintEvent(QPaintEvent*) {
         arrow(false, page < pages - 1);
     }
 
-    // Bottom bar: a wide glass shelf with the clock in the middle.
+    // Bottom bar: a wide glass shelf with the clock in the middle (or just icons and the clock).
     const QRectF bar = BarArea();
+    const bool icons = BarIcons();
+    if (!icons) {
     QPainterPath shelf;
     shelf.moveTo(bar.left(), bar.top() + 22);
     shelf.cubicTo(bar.width() * 0.3, bar.top() + 22, bar.width() * 0.35, bar.top(),
@@ -2457,6 +2515,7 @@ void Home::paintEvent(QPaintEvent*) {
     p.fillPath(shelf, Theme::Glass());
     p.setPen(QPen(Theme::GlassEdge(), 1.5));
     p.drawPath(shelf);
+    }
 
     const QDateTime clock = QDateTime::currentDateTime();
     if (!Compact()) {
@@ -2475,6 +2534,25 @@ void Home::paintEvent(QPaintEvent*) {
         const bool focus = zone == Zone::Bar && i == bar_selected && !HasOverlay();
         Theme::PaintGlass(p, r, r.height() / 2, Theme::Glass(),
                           focus ? focus_color : Theme::GlassEdge(), focus ? 4.0 : 1.5);
+        if (icons) {
+            static constexpr std::array<const char16_t*, 4> names{
+                u"gear-six", u"game-controller", u"folder-open", u"users"};
+            const int size = 32;
+            const QPixmap icon = Spotlight::IconPixmap(
+                QStringView(names[static_cast<std::size_t>(i)]), size,
+                focus ? focus_color : Theme::Ink(), devicePixelRatioF() * Canvas::Scale(this));
+            const QRectF spot(r.center().x() - size / 2.0, r.center().y() - size / 2.0, size,
+                              size);
+            p.drawPixmap(spot, icon, QRectF(icon.rect()));
+            if (focus) {
+                // The name above the focused icon.
+                p.setPen(Theme::Ink());
+                p.setFont(Theme::Font(13, 650));
+                p.drawText(QRectF(r.center().x() - 90, r.top() - 26, 180, 22), Qt::AlignCenter,
+                           BarLabel(i));
+            }
+            continue;
+        }
         p.setPen(focus ? Theme::Ink() : Theme::InkSoft());
         p.setFont(Theme::Font(r.width() < 130 ? 12 : 15, 650));
         p.drawText(r, Qt::AlignCenter,

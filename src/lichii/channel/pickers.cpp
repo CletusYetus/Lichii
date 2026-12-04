@@ -13,6 +13,7 @@
 #include <QFutureWatcher>
 #include <QImageReader>
 #include <QKeyEvent>
+#include <QLocale>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -212,6 +213,12 @@ void TextEntry::mouseMoveEvent(QMouseEvent* event) {
     Hit(Canvas::Map(this, event->position()), r, c);
     hover_row = r;
     hover_column = c;
+    if (r >= 0 && (r != row || c != column)) {
+        // The focus follows the mouse or pointer, so the controller's A presses that key.
+        row = r;
+        column = c;
+        Sounds::Hover();
+    }
     setCursor(r >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
     update();
 }
@@ -504,6 +511,10 @@ void PicturePicker::keyPressEvent(QKeyEvent* event) {
 
 void PicturePicker::mouseMoveEvent(QMouseEvent* event) {
     hover = CardAt(Canvas::Map(this, event->position()));
+    if (hover >= 0 && hover != selected) {
+        selected = hover;
+        Sounds::Hover();
+    }
     setCursor(hover >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
     update();
 }
@@ -589,6 +600,254 @@ void PicturePicker::paintEvent(QPaintEvent*) {
         p.setFont(Theme::Font(16, 550));
         p.drawText(QRectF(0, CardRect(0).bottom() + 30, w, 30), Qt::AlignCenter,
                    tr("No pictures found there. Use Browse files to pick one."));
+    }
+}
+
+// Date picker.
+
+namespace {
+
+int DaysIn(int month) {
+    return QDate(2000, month, 1).daysInMonth(); // A leap year, so 29 February can be chosen.
+}
+
+} // namespace
+
+DatePicker::DatePicker(const QString& title_, int month_, int day_, QWidget* parent)
+    : QWidget(parent), title(title_), month(std::clamp(month_, 1, 12)),
+      day(std::clamp(day_, 1, DaysIn(std::clamp(month_, 1, 12)))) {
+    setAttribute(Qt::WA_OpaquePaintEvent);
+    setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
+    age.start();
+}
+
+QRectF DatePicker::PartRect(int part) const {
+    static constexpr std::array<qreal, PartCount> widths{380, 220, 220};
+    constexpr qreal gap = 40;
+    const qreal total = widths[0] + widths[1] + widths[2] + gap * 2;
+    qreal x = (Canvas::Width(this) - total) / 2;
+    for (int i = 0; i < part; ++i) {
+        x += widths[i] + gap;
+    }
+    const qreal h = 170;
+    const qreal top = std::max(280.0, Canvas::Height(this) / 2 - h / 2);
+    return QRectF(x, top, widths[part], h);
+}
+
+QRectF DatePicker::ArrowRect(int part, bool up) const {
+    const QRectF box = PartRect(part);
+    return up ? QRectF(box.left(), box.top() - 76, box.width(), 64)
+              : QRectF(box.left(), box.bottom() + 12, box.width(), 64);
+}
+
+int DatePicker::PartAt(QPoint position, int& arrow) const {
+    arrow = 0;
+    for (int part = 0; part < PartCount; ++part) {
+        if (PartRect(part).contains(position)) {
+            return part;
+        }
+        if (part == Ok) {
+            continue;
+        }
+        if (ArrowRect(part, true).contains(position)) {
+            arrow = 1;
+            return part;
+        }
+        if (ArrowRect(part, false).contains(position)) {
+            arrow = -1;
+            return part;
+        }
+    }
+    return -1;
+}
+
+void DatePicker::Step(int part, int delta) {
+    if (part == Month) {
+        month = ((month - 1 + delta) % 12 + 12) % 12 + 1;
+        day = std::min(day, DaysIn(month));
+    } else if (part == Day) {
+        const int days = DaysIn(month);
+        day = ((day - 1 + delta) % days + days) % days + 1;
+    } else {
+        return;
+    }
+    Sounds::Hover();
+    update();
+}
+
+void DatePicker::Accept() {
+    Sounds::Click();
+    emit Accepted(month, day);
+}
+
+bool DatePicker::event(QEvent* event) {
+    if (event->type() == QEvent::ShortcutOverride &&
+        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+        event->accept();
+        return true;
+    }
+    return QWidget::event(event);
+}
+
+void DatePicker::keyPressEvent(QKeyEvent* event) {
+    const bool activate = IsActivate(event->key()) || event->key() == Qt::Key_Space;
+    if (activate && age.elapsed() < OpenQuietMs) {
+        event->accept();
+        return;
+    }
+    const int before = focus;
+    switch (event->key()) {
+    case Qt::Key_Left:
+        focus = std::max(0, focus - 1);
+        break;
+    case Qt::Key_Right:
+        focus = std::min(static_cast<int>(Ok), focus + 1);
+        break;
+    case Qt::Key_Up:
+        Step(focus, 1);
+        break;
+    case Qt::Key_Down:
+        Step(focus, -1);
+        break;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+    case Qt::Key_Space:
+        // With the pointer on an arrow, A turns it; anywhere else A saves.
+        if (hover_arrow != 0 && hover == focus) {
+            Step(focus, hover_arrow);
+        } else {
+            Accept();
+        }
+        event->accept();
+        return;
+    case Qt::Key_Escape:
+    case Qt::Key_Backspace:
+        Sounds::Click();
+        emit Cancelled();
+        event->accept();
+        return;
+    default:
+        QWidget::keyPressEvent(event);
+        return;
+    }
+    if (focus != before) {
+        Sounds::Hover();
+    }
+    event->accept();
+    update();
+}
+
+void DatePicker::mouseMoveEvent(QMouseEvent* event) {
+    int arrow = 0;
+    const int part = PartAt(Canvas::Map(this, event->position()), arrow);
+    hover = part;
+    hover_arrow = arrow;
+    if (part >= 0 && part != focus) {
+        focus = part;
+        Sounds::Hover();
+    }
+    setCursor(part >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    update();
+}
+
+void DatePicker::mousePressEvent(QMouseEvent* event) {
+    if (event->button() == Qt::RightButton || event->button() == Qt::BackButton) {
+        Sounds::Click();
+        emit Cancelled();
+        return;
+    }
+    if (event->button() != Qt::LeftButton || age.elapsed() < OpenQuietMs) {
+        return;
+    }
+    int arrow = 0;
+    const int part = PartAt(Canvas::Map(this, event->position()), arrow);
+    if (part < 0) {
+        return;
+    }
+    focus = part;
+    if (arrow != 0) {
+        Step(part, arrow);
+    } else if (part == Ok) {
+        Accept();
+        return;
+    }
+    update();
+}
+
+void DatePicker::wheelEvent(QWheelEvent* event) {
+    int arrow = 0;
+    const int part = PartAt(Canvas::Map(this, event->position().toPoint()), arrow);
+    const int target = part >= 0 && part != Ok ? part : focus;
+    if (event->angleDelta().y() != 0) {
+        Step(target, event->angleDelta().y() > 0 ? 1 : -1);
+    }
+    event->accept();
+}
+
+void DatePicker::paintEvent(QPaintEvent*) {
+    QPainter p(this);
+    Canvas::Begin(p, this);
+    p.setRenderHint(QPainter::Antialiasing);
+    Art::PaintBackdrop(p, Canvas::Rect(this));
+    const qreal w = Canvas::Width(this);
+
+    p.setPen(Theme::Ink());
+    p.setFont(Theme::Font(28, 750));
+    p.drawText(QRectF(0, 40, w, 40), Qt::AlignCenter, title);
+    p.setPen(Theme::InkSoft());
+    p.setFont(Theme::Font(14, 550));
+    p.drawText(QRectF(0, 82, w, 24), Qt::AlignCenter,
+               tr("Left and right choose, up and down change it. A saves, B cancels."));
+
+    const QLocale locale;
+    for (int part = 0; part < PartCount; ++part) {
+        const QRectF r = PartRect(part);
+        const bool focused = part == focus;
+        const bool hovered = !focused && part == hover;
+        QColor edge = focused ? Theme::Focus() : Theme::GlassEdge();
+        if (hovered) {
+            edge = Theme::Focus();
+            edge.setAlpha(140);
+        }
+        Theme::PaintGlass(p, r, 22, Theme::Glass(), edge, focused ? 5.0 : hovered ? 2.5 : 1.5);
+        if (part == Ok) {
+            p.setPen(Theme::Ink());
+            p.setFont(Theme::Font(30, 750));
+            p.drawText(r, Qt::AlignCenter, tr("OK"));
+            continue;
+        }
+        p.setPen(Theme::InkSoft());
+        p.setFont(Theme::Font(14, 650));
+        p.drawText(r.adjusted(0, 14, 0, 0), Qt::AlignHCenter | Qt::AlignTop,
+                   part == Month ? tr("Month") : tr("Day"));
+        p.setPen(Theme::Ink());
+        p.setFont(Theme::Font(part == Month ? 38 : 50, 750));
+        p.drawText(r.adjusted(10, 20, -10, 0), Qt::AlignCenter,
+                   part == Month ? locale.standaloneMonthName(month)
+                                 : QString::number(day));
+        // The arrows that change it.
+        for (const bool up : {true, false}) {
+            const QRectF a = ArrowRect(part, up);
+            const bool lit = hover == part && hover_arrow == (up ? 1 : -1);
+            QColor colour = focused || lit ? Theme::Focus() : Theme::InkSoft();
+            if (!lit && !focused) {
+                colour.setAlpha(150);
+            }
+            const QPointF c = a.center();
+            const qreal s = lit ? 22 : 18;
+            QPolygonF triangle;
+            if (up) {
+                triangle << QPointF(c.x() - s, c.y() + s / 2) << QPointF(c.x() + s, c.y() + s / 2)
+                         << QPointF(c.x(), c.y() - s / 2);
+            } else {
+                triangle << QPointF(c.x() - s, c.y() - s / 2) << QPointF(c.x() + s, c.y() - s / 2)
+                         << QPointF(c.x(), c.y() + s / 2);
+            }
+            p.setPen(Qt::NoPen);
+            p.setBrush(colour);
+            p.drawPolygon(triangle);
+        }
     }
 }
 

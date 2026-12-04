@@ -848,7 +848,7 @@ void ControllersPage::leaveEvent(QEvent* event) {
 }
 
 void ControllersPage::mouseMoveEvent(QMouseEvent* event) {
-    // Hovering only lights a card or button up; clicking (or the buttons) selects it.
+    // The focus follows the mouse or pointer, so the controller's A presses what it points at.
     focus_player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
     const QPoint pos = Canvas::Map(this, event->position());
     const int card = CardAt(pos);
@@ -859,6 +859,12 @@ void ControllersPage::mouseMoveEvent(QMouseEvent* event) {
         }
         hover_card = card;
         hover_action = a;
+        if (card >= 0) {
+            selected = card;
+            action = -1;
+        } else if (a >= 0) {
+            action = a;
+        }
         update();
     }
     setCursor(card >= 0 || a >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);

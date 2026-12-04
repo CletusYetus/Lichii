@@ -150,6 +150,7 @@ private:
     void BuildControls(int category, int shortcuts);
     void BuildShortcuts(int shortcuts);
     void BuildArtwork(int artwork);
+    void BuildChannel(int category);
     void BuildSystem(int system_page);
     void BuildProfiles(int profiles);
     void RebuildProfiles();
@@ -240,6 +241,10 @@ private:
     QSlider* channel_cache_mb = nullptr;
     QCheckBox* channel_animated_art = nullptr;
     QCheckBox* channel_effects = nullptr;
+    QCheckBox* channel_bar_icons = nullptr;
+    QSlider* channel_grid_columns = nullptr;
+    QSlider* channel_grid_rows = nullptr;
+    QSlider* channel_tile_height = nullptr; // In steps of 5%.
     std::optional<Settings::LauncherStyle> pending_launcher_style;
     QCheckBox* pause_menu_chord = nullptr;
     int controls_category = -1;

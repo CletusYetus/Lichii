@@ -6,6 +6,8 @@
 #include <fmt/format.h>
 
 #include <QCoreApplication>
+#include <QDate>
+#include <QLocale>
 #include <QDir>
 #include <QHash>
 #include <QFile>
@@ -31,6 +33,7 @@
 #include "lichii/channel/sounds.h"
 #include "lichii/channel/users_page.h"
 #include "lichii/spotlight/theme.h"
+#include "qt_common/config/uisettings.h"
 
 namespace Channel {
 
@@ -270,6 +273,9 @@ void UsersPage::RunAction(int index) {
     case Action::Delete:
         DeleteUser();
         break;
+    case Action::Birthday:
+        ChangeBirthday();
+        break;
     case Action::Done:
         Sounds::Click();
         emit Closed();
@@ -351,6 +357,26 @@ void UsersPage::ChangeName() {
         }
     });
     OpenChild(entry);
+}
+
+void UsersPage::ChangeBirthday() {
+    const QDate saved = QDate::fromString(
+        QStringLiteral("2000-") +
+            QString::fromStdString(UISettings::values.channel_birthday.GetValue()),
+        QStringLiteral("yyyy-MM-dd"));
+    const QDate shown = saved.isValid() ? saved : QDate(2000, 12, 30);
+    auto* picker = new DatePicker(tr("Birthday"), shown.month(), shown.day(), this);
+    connect(picker, &DatePicker::Cancelled, this, &UsersPage::CloseChild);
+    connect(picker, &DatePicker::Accepted, this, [this](int month, int day) {
+        UISettings::values.channel_birthday.SetValue(
+            QStringLiteral("%1-%2")
+                .arg(month, 2, 10, QLatin1Char('0'))
+                .arg(day, 2, 10, QLatin1Char('0'))
+                .toStdString());
+        CloseChild();
+        emit Changed();
+    });
+    OpenChild(picker);
 }
 
 void UsersPage::DeleteUser() {
@@ -488,6 +514,19 @@ void UsersPage::mouseMoveEvent(QMouseEvent* event) {
     const QPoint pos = Canvas::Map(this, event->position());
     hover_card = CardAt(pos);
     hover_action = ActionAt(pos);
+    // The focus follows the mouse or pointer, so the controller's A presses what it points at.
+    if (hover_card >= 0 || hover_action >= 0) {
+        const int before = selected * 8 + action;
+        if (hover_card >= 0) {
+            selected = hover_card;
+            action = -1;
+        } else {
+            action = hover_action;
+        }
+        if (selected * 8 + action != before) {
+            Sounds::Hover();
+        }
+    }
     setCursor(hover_card >= 0 || hover_action >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
     update();
 }
@@ -586,7 +625,7 @@ void UsersPage::paintEvent(QPaintEvent*) {
         const bool focus = i == action;
         const bool hovered = !focus && i == hover_action;
         const bool enabled =
-            static_cast<Action>(i) == Action::Done ||
+            static_cast<Action>(i) == Action::Done || static_cast<Action>(i) == Action::Birthday ||
             (editable && on_user && (static_cast<Action>(i) != Action::Delete || UserCount() > 1));
         QColor edge = focus ? focus_color : Theme::GlassEdge();
         if (hovered) {
@@ -606,6 +645,15 @@ void UsersPage::paintEvent(QPaintEvent*) {
         case Action::Delete:
             label = tr("Delete user");
             break;
+        case Action::Birthday: {
+            const QDate day = QDate::fromString(
+                QStringLiteral("2000-") +
+                    QString::fromStdString(UISettings::values.channel_birthday.GetValue()),
+                QStringLiteral("yyyy-MM-dd"));
+            label = day.isValid() ? tr("Birthday: %1").arg(QLocale().toString(day, QStringLiteral("d MMM")))
+                                  : tr("Birthday");
+            break;
+        }
         case Action::Done:
             label = tr("Done");
             break;
@@ -614,7 +662,9 @@ void UsersPage::paintEvent(QPaintEvent*) {
         }
         p.setPen(enabled ? Theme::Ink() : Theme::InkSoft());
         p.setFont(Theme::Font(16, 700));
-        p.drawText(r, Qt::AlignCenter, label);
+        p.drawText(r, Qt::AlignCenter,
+                   p.fontMetrics().elidedText(label, Qt::ElideRight,
+                                              static_cast<int>(r.width() - 20)));
     }
 }
 

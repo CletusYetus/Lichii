@@ -97,4 +97,44 @@ private:
     QElapsedTimer age;
 };
 
+// Full-page month and day chooser, for the birthday. Left and right pick the month, the day or
+// OK; up and down change the value; A saves and B cancels. The mouse uses the arrows and wheel.
+class DatePicker final : public QWidget {
+    Q_OBJECT
+
+public:
+    DatePicker(const QString& title, int month, int day, QWidget* parent);
+
+signals:
+    void Accepted(int month, int day);
+    void Cancelled();
+
+protected:
+    bool event(QEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
+    void wheelEvent(QWheelEvent* event) override;
+
+private:
+    enum Part { Month, Day, Ok, PartCount };
+
+    QRectF PartRect(int part) const;
+    // The arrow above (`up`) or below the month or day.
+    QRectF ArrowRect(int part, bool up) const;
+    // The part under `position`; `arrow` is +1 or -1 on an arrow, else 0.
+    int PartAt(QPoint position, int& arrow) const;
+    void Step(int part, int delta);
+    void Accept();
+
+    QString title;
+    int month;
+    int day;
+    int focus = Month;
+    int hover = -1;
+    int hover_arrow = 0;
+    QElapsedTimer age;
+};
+
 } // namespace Channel

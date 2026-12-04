@@ -1048,8 +1048,189 @@ void ConfigureDialog::BuildArtwork(int category) {
     });
     refresh();
 
+    // Online sources: with a key, Lichii finds missing icons and banners by itself.
+    auto* online = settings_page->AddSection(category, tr("Find pictures online"));
+    for (auto* edit : ui_tab->findChildren<QLineEdit*>()) {
+        if (edit->echoMode() == QLineEdit::Password) {
+            SettingsPage::AddRow(online, tr("SteamGridDB API key"),
+                                 tr("Free from steamgriddb.com (Preferences > API). Empty turns "
+                                    "the lookup off."),
+                                 QStringLiteral("key"), Tints::Gold(),
+                                 SettingsPage::BindLineEdit(edit));
+            break;
+        }
+    }
+    if (auto* iidb = ui_tab->findChild<QAbstractButton*>(QStringLiteral("iidb_api_key"))) {
+        SettingsPage::AddRow(online, tr("iiDB artwork API key"),
+                             tr("Another source for icons and banners"), QStringLiteral("key"),
+                             Tints::Gold(), SettingsPage::BindButton(iidb, tr("Add key")));
+    }
+    auto* open_folder = SettingsPage::Manage(tr("Open"));
+    connect(open_folder, &QAbstractButton::clicked, this, [] {
+        const QString folder = QFileInfo(Spotlight::HeroArt::Path(0)).absolutePath();
+        QDir().mkpath(folder);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+    });
+    SettingsPage::AddRow(online, tr("Banner folder"),
+                         tr("Banners are kept here as <game ID>.jpg"), QStringLiteral("folder"),
+                         Tints::Green(), open_folder);
+}
+
+void ConfigureDialog::BuildChannel(int category) {
+    // Everything that changes only the Channel home screen and its pages.
+    const auto pick_file = [this](const QString& title) {
+        return QtCommon::Frontend::GetOpenFileName(
+            title, QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
+            Channel::Art::Filter());
+    };
+    auto* behaviour = settings_page->AddSection(category, tr("Behaviour"));
+    // Channel's pause menu also opens when Minus and Plus are held for a second.
+    pause_menu_chord = new QCheckBox(this);
+    pause_menu_chord->hide();
+    pause_menu_chord->setChecked(UISettings::values.pause_menu_chord.GetValue());
+    SettingsPage::AddRow(behaviour, tr("Pause menu shortcut"),
+                         tr("Channel: hold Minus and Plus for a second to open the pause menu, for "
+                            "when another program takes the controller's logo button"),
+                         QStringLiteral("game-controller"), Color::Accent(),
+                         SettingsPage::BindToggle(pause_menu_chord));
+
+    // Channel orders its tiles by when each game was last played, unless this is off.
+    channel_auto_order = new QCheckBox(this);
+    channel_auto_order->hide();
+    channel_auto_order->setChecked(UISettings::values.channel_auto_order.GetValue());
+    SettingsPage::AddRow(behaviour, tr("Order by last played"),
+                         tr("Channel: the most recently played games come first. Off orders them "
+                            "by name; the game being played always comes first"),
+                         QStringLiteral("clock"), Color::Accent(),
+                         SettingsPage::BindToggle(channel_auto_order));
+
+    channel_animations = new QCheckBox(this);
+    channel_animations->hide();
+    channel_animations->setChecked(UISettings::values.channel_animations.GetValue());
+    SettingsPage::AddRow(behaviour, tr("Animations"),
+                         tr("Channel: pages and menus fade and slide in. Off shows them at once"),
+                         QStringLiteral("sparkle"), Color::Accent(),
+                         SettingsPage::BindToggle(channel_animations));
+
+    channel_intro = new QCheckBox(this);
+    channel_intro->hide();
+    channel_intro->setChecked(UISettings::values.channel_intro.GetValue());
+    SettingsPage::AddRow(behaviour, tr("Startup animation"),
+                         tr("Channel: the Lichii logo shakes and opens into the home screen when "
+                            "Lichii starts"),
+                         QStringLiteral("play"), Color::Accent(),
+                         SettingsPage::BindToggle(channel_intro));
+
+    // How the home is laid out: the buttons below the tiles and the size of the grid.
+    auto* layout = settings_page->AddSection(category, tr("Layout"));
+    channel_bar_icons = new QCheckBox(this);
+    channel_bar_icons->hide();
+    channel_bar_icons->setChecked(UISettings::values.channel_bar_icons.GetValue());
+    SettingsPage::AddRow(layout, tr("Icons instead of the bar"),
+                         tr("Round icons for Settings, Controllers, Add games and Multiplayer, "
+                            "without the glass bar"),
+                         QStringLiteral("squares-four"), Color::Accent(),
+                         SettingsPage::BindToggle(channel_bar_icons));
+    const auto add_grid_row = [this, layout](QSlider*& slider, int low, int high, int value,
+                                             std::function<QString(int)> format,
+                                             const QString& title, const QString& hint,
+                                             const QString& icon) {
+        slider = new QSlider(Qt::Horizontal, this);
+        slider->hide();
+        slider->setRange(low, high);
+        slider->setSingleStep(1);
+        slider->setPageStep(1);
+        slider->setValue(std::clamp(value, low, high));
+        auto* shown = SettingsPage::Text({}, 13, 600);
+        shown->setMinimumWidth(70);
+        shown->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        const auto show = [shown, format](int v) { shown->setText(format(v)); };
+        show(slider->value());
+        connect(slider, &QSlider::valueChanged, this, show);
+        auto* control = new QWidget;
+        control->setProperty("spotlightTransparent", true);
+        auto* row = new QHBoxLayout(control);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(6);
+        row->addWidget(SettingsPage::BindSlider(slider));
+        row->addWidget(shown);
+        SettingsPage::AddRow(layout, title, hint, icon, Color::Accent(), control);
+    };
+    const auto fit_or = [](int v) {
+        return v == 0 ? tr("Fit window") : QString::number(v);
+    };
+    add_grid_row(channel_grid_columns, 0, 6, UISettings::values.channel_grid_columns.GetValue(),
+                 fit_or, tr("Tile columns"),
+                 tr("Tiles across each page. Fit window chooses up to 5 from the window size"),
+                 QStringLiteral("arrows-left-right"));
+    add_grid_row(channel_grid_rows, 0, 4, UISettings::values.channel_grid_rows.GetValue(),
+                 fit_or, tr("Tile rows"),
+                 tr("Rows of tiles on each page. Fit window chooses up to 3"),
+                 QStringLiteral("arrows-down-up"));
+    channel_tile_height = nullptr;
+    add_grid_row(channel_tile_height, 8, 20,
+                 std::clamp(UISettings::values.channel_tile_height.GetValue(), 40, 100) / 5,
+                 [](int v) { return QStringLiteral("%1%").arg(v * 5); }, tr("Tile height"),
+                 tr("How tall each tile is, as a share of its width (75% as before)"),
+                 QStringLiteral("arrows-out"));
+
+    auto* sound = settings_page->AddSection(category, tr("Music and sounds"));
+    // Channel plays a tick on hover and a blip on click unless this is off.
+    channel_sounds = new QCheckBox(this);
+    channel_sounds->hide();
+    channel_sounds->setChecked(UISettings::values.channel_sounds.GetValue());
+    SettingsPage::AddRow(sound, tr("Menu sounds"),
+                         tr("Channel: a soft tick when something is selected and a blip when it "
+                            "is pressed"),
+                         QStringLiteral("speaker-high"), Color::Accent(),
+                         SettingsPage::BindToggle(channel_sounds));
+
+    channel_music = new QCheckBox(this);
+    channel_music->hide();
+    channel_music->setChecked(UISettings::values.channel_music.GetValue());
+    SettingsPage::AddRow(sound, tr("Menu music"),
+                         tr("Channel: soft background music on the home screen"),
+                         QStringLiteral("wave-sine"), Color::Accent(),
+                         SettingsPage::BindToggle(channel_music));
+
+    // Menu music loudness; 50% is the level it first came with.
+    channel_music_volume = new QSlider(Qt::Horizontal, this);
+    channel_music_volume->hide();
+    channel_music_volume->setRange(0, 100);
+    channel_music_volume->setSingleStep(5);
+    channel_music_volume->setPageStep(10);
+    channel_music_volume->setValue(
+        std::clamp(UISettings::values.channel_music_volume.GetValue(), 0, 100));
+    auto* volume_value = SettingsPage::Text({}, 13, 600);
+    volume_value->setMinimumWidth(52);
+    volume_value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    const auto show_volume = [volume_value](int value) {
+        volume_value->setText(QStringLiteral("%1%").arg(value));
+    };
+    show_volume(channel_music_volume->value());
+    connect(channel_music_volume, &QSlider::valueChanged, this, show_volume);
+    auto* volume_control = new QWidget;
+    volume_control->setProperty("spotlightTransparent", true);
+    auto* volume_layout = new QHBoxLayout(volume_control);
+    volume_layout->setContentsMargins(0, 0, 0, 0);
+    volume_layout->setSpacing(6);
+    volume_layout->addWidget(SettingsPage::BindSlider(channel_music_volume));
+    volume_layout->addWidget(volume_value);
+    SettingsPage::AddRow(sound, tr("Menu music volume"),
+                         tr("Channel: how loud the background music plays"),
+                         QStringLiteral("speaker-high"), Color::Accent(), volume_control);
+
+    channel_game_music = new QCheckBox(this);
+    channel_game_music->hide();
+    channel_game_music->setChecked(UISettings::values.channel_game_music.GetValue());
+    SettingsPage::AddRow(sound, tr("Game music"),
+                         tr("Channel: plays the music file you set for a game (Properties, artwork) "
+                            "while its tile is selected"),
+                         QStringLiteral("speaker-high"), Color::Accent(),
+                         SettingsPage::BindToggle(channel_game_music));
+
     // The picture behind the Channel menu.
-    auto* channel = settings_page->AddSection(category, tr("Channel background"));
+    auto* channel = settings_page->AddSection(category, tr("Background"));
     auto* background_block = new QWidget;
     background_block->setProperty("spotlightTransparent", true);
     auto* background_layout = new QVBoxLayout(background_block);
@@ -1103,7 +1284,7 @@ void ConfigureDialog::BuildArtwork(int category) {
                          QStringLiteral("image"), Color::Accent(), opacity_control);
 
     // Colours of the Channel menu: the backdrop, the buttons and tiles, and the highlight.
-    auto* look = settings_page->AddSection(category, tr("Channel colours and font"));
+    auto* look = settings_page->AddSection(category, tr("Colours, font and birthday"));
     channel_menu_color = QString::fromStdString(UISettings::values.channel_menu_color.GetValue());
     channel_button_color =
         QString::fromStdString(UISettings::values.channel_button_color.GetValue());
@@ -1209,7 +1390,7 @@ void ConfigureDialog::BuildArtwork(int category) {
                 QString::fromStdString(UISettings::values.channel_birthday.GetValue()),
             QStringLiteral("yyyy-MM-dd"));
         if (!day.isValid()) {
-            day = QDate(2000, 12, 4);
+            day = QDate(2000, 12, 30);
         }
         channel_birthday->setDateRange(QDate(2000, 1, 1), QDate(2000, 12, 31));
         channel_birthday->setDate(day);
@@ -1220,7 +1401,7 @@ void ConfigureDialog::BuildArtwork(int category) {
                          QStringLiteral("star"), Color::Accent(), channel_birthday);
 
     // Performance: how smooth the animations are, and how much they cost.
-    auto* performance = settings_page->AddSection(category, tr("Channel performance"));
+    auto* performance = settings_page->AddSection(category, tr("Performance"));
     const auto add_slider_row = [this, performance](QSlider*& slider, int low, int high, int step,
                                                    int value, const QString& unit,
                                                    const QString& title, const QString& hint,
@@ -1300,33 +1481,6 @@ void ConfigureDialog::BuildArtwork(int category) {
         refresh_background();
     });
     refresh_background();
-
-    // Online sources: with a key, Lichii finds missing icons and banners by itself.
-    auto* online = settings_page->AddSection(category, tr("Find pictures online"));
-    for (auto* edit : ui_tab->findChildren<QLineEdit*>()) {
-        if (edit->echoMode() == QLineEdit::Password) {
-            SettingsPage::AddRow(online, tr("SteamGridDB API key"),
-                                 tr("Free from steamgriddb.com (Preferences > API). Empty turns "
-                                    "the lookup off."),
-                                 QStringLiteral("key"), Tints::Gold(),
-                                 SettingsPage::BindLineEdit(edit));
-            break;
-        }
-    }
-    if (auto* iidb = ui_tab->findChild<QAbstractButton*>(QStringLiteral("iidb_api_key"))) {
-        SettingsPage::AddRow(online, tr("iiDB artwork API key"),
-                             tr("Another source for icons and banners"), QStringLiteral("key"),
-                             Tints::Gold(), SettingsPage::BindButton(iidb, tr("Add key")));
-    }
-    auto* open_folder = SettingsPage::Manage(tr("Open"));
-    connect(open_folder, &QAbstractButton::clicked, this, [] {
-        const QString folder = QFileInfo(Spotlight::HeroArt::Path(0)).absolutePath();
-        QDir().mkpath(folder);
-        QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
-    });
-    SettingsPage::AddRow(online, tr("Banner folder"),
-                         tr("Banners are kept here as <game ID>.jpg"), QStringLiteral("folder"),
-                         Tints::Green(), open_folder);
 }
 
 void ConfigureDialog::ApplyConfiguration() {
@@ -1379,6 +1533,18 @@ void ConfigureDialog::ApplyConfiguration() {
         UISettings::values.channel_menu_color = channel_menu_color.toStdString();
         UISettings::values.channel_button_color = channel_button_color.toStdString();
         UISettings::values.channel_highlight_color = channel_highlight_color.toStdString();
+    }
+    if (channel_bar_icons != nullptr) {
+        UISettings::values.channel_bar_icons = channel_bar_icons->isChecked();
+    }
+    if (channel_grid_columns != nullptr) {
+        UISettings::values.channel_grid_columns = channel_grid_columns->value();
+    }
+    if (channel_grid_rows != nullptr) {
+        UISettings::values.channel_grid_rows = channel_grid_rows->value();
+    }
+    if (channel_tile_height != nullptr) {
+        UISettings::values.channel_tile_height = channel_tile_height->value() * 5;
     }
     if (channel_music_volume != nullptr) {
         UISettings::values.channel_music_volume = channel_music_volume->value();
@@ -1525,6 +1691,10 @@ void ConfigureDialog::BuildSettings() {
     const int artwork = settings_page->AddCategory(
         tr("Artwork"), tr("Icons and banners for your games, and where to find them online"),
         QStringLiteral("image"), Tints::Gold());
+    const int channel_ui = settings_page->AddCategory(
+        tr("Channel UI settings"),
+        tr("The Channel home: music, animations, layout, colours and performance"),
+        QStringLiteral("sliders-horizontal"), Tints::Lavender());
     const int shortcuts = settings_page->AddCategory(
         tr("Shortcuts"), tr("Click a keyboard or controller binding to change it."),
         QStringLiteral("keyboard"), Tints::Gold());
@@ -1533,6 +1703,7 @@ void ConfigureDialog::BuildSettings() {
         BuildGeneral(general, library, controls);
     });
     settings_page->SetBuilder(library, [this, library] { BuildLibrary(library); });
+    settings_page->SetBuilder(channel_ui, [this, channel_ui] { BuildChannel(channel_ui); });
     settings_page->SetBuilder(graphics, [this, graphics] { BuildGraphics(graphics); });
     settings_page->SetBuilder(audio, [this, audio] {
         auto& values = Settings::values;
@@ -2577,97 +2748,6 @@ void ConfigureDialog::BuildGeneral(int general, int library, int controls) {
                          game_running ? tr("Close the game to change the home screen")
                                       : tr("Basic, Lichii or Channel home screen"),
                          QStringLiteral("squares-four"), Color::Accent(), interface_style);
-
-    // Channel's pause menu also opens when Minus and Plus are held for a second.
-    pause_menu_chord = new QCheckBox(this);
-    pause_menu_chord->hide();
-    pause_menu_chord->setChecked(UISettings::values.pause_menu_chord.GetValue());
-    SettingsPage::AddRow(look_rows, tr("Pause menu shortcut"),
-                         tr("Channel: hold Minus and Plus for a second to open the pause menu, for "
-                            "when another program takes the controller's logo button"),
-                         QStringLiteral("game-controller"), Color::Accent(),
-                         SettingsPage::BindToggle(pause_menu_chord));
-
-    // Channel orders its tiles by when each game was last played, unless this is off.
-    channel_auto_order = new QCheckBox(this);
-    channel_auto_order->hide();
-    channel_auto_order->setChecked(UISettings::values.channel_auto_order.GetValue());
-    SettingsPage::AddRow(look_rows, tr("Order by last played"),
-                         tr("Channel: the most recently played games come first. Off orders them "
-                            "by name; the game being played always comes first"),
-                         QStringLiteral("clock"), Color::Accent(),
-                         SettingsPage::BindToggle(channel_auto_order));
-
-    // Channel plays a tick on hover and a blip on click unless this is off.
-    channel_sounds = new QCheckBox(this);
-    channel_sounds->hide();
-    channel_sounds->setChecked(UISettings::values.channel_sounds.GetValue());
-    SettingsPage::AddRow(look_rows, tr("Menu sounds"),
-                         tr("Channel: a soft tick when something is selected and a blip when it "
-                            "is pressed"),
-                         QStringLiteral("speaker-high"), Color::Accent(),
-                         SettingsPage::BindToggle(channel_sounds));
-
-    channel_animations = new QCheckBox(this);
-    channel_animations->hide();
-    channel_animations->setChecked(UISettings::values.channel_animations.GetValue());
-    SettingsPage::AddRow(look_rows, tr("Animations"),
-                         tr("Channel: pages and menus fade and slide in. Off shows them at once"),
-                         QStringLiteral("sparkle"), Color::Accent(),
-                         SettingsPage::BindToggle(channel_animations));
-
-    channel_intro = new QCheckBox(this);
-    channel_intro->hide();
-    channel_intro->setChecked(UISettings::values.channel_intro.GetValue());
-    SettingsPage::AddRow(look_rows, tr("Startup animation"),
-                         tr("Channel: the Lichii logo shakes and opens into the home screen when "
-                            "Lichii starts"),
-                         QStringLiteral("play"), Color::Accent(),
-                         SettingsPage::BindToggle(channel_intro));
-
-    channel_music = new QCheckBox(this);
-    channel_music->hide();
-    channel_music->setChecked(UISettings::values.channel_music.GetValue());
-    SettingsPage::AddRow(look_rows, tr("Menu music"),
-                         tr("Channel: soft background music on the home screen"),
-                         QStringLiteral("wave-sine"), Color::Accent(),
-                         SettingsPage::BindToggle(channel_music));
-
-    // Menu music loudness; 50% is the level it first came with.
-    channel_music_volume = new QSlider(Qt::Horizontal, this);
-    channel_music_volume->hide();
-    channel_music_volume->setRange(0, 100);
-    channel_music_volume->setSingleStep(5);
-    channel_music_volume->setPageStep(10);
-    channel_music_volume->setValue(
-        std::clamp(UISettings::values.channel_music_volume.GetValue(), 0, 100));
-    auto* volume_value = SettingsPage::Text({}, 13, 600);
-    volume_value->setMinimumWidth(52);
-    volume_value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    const auto show_volume = [volume_value](int value) {
-        volume_value->setText(QStringLiteral("%1%").arg(value));
-    };
-    show_volume(channel_music_volume->value());
-    connect(channel_music_volume, &QSlider::valueChanged, this, show_volume);
-    auto* volume_control = new QWidget;
-    volume_control->setProperty("spotlightTransparent", true);
-    auto* volume_layout = new QHBoxLayout(volume_control);
-    volume_layout->setContentsMargins(0, 0, 0, 0);
-    volume_layout->setSpacing(6);
-    volume_layout->addWidget(SettingsPage::BindSlider(channel_music_volume));
-    volume_layout->addWidget(volume_value);
-    SettingsPage::AddRow(look_rows, tr("Menu music volume"),
-                         tr("Channel: how loud the background music plays"),
-                         QStringLiteral("speaker-high"), Color::Accent(), volume_control);
-
-    channel_game_music = new QCheckBox(this);
-    channel_game_music->hide();
-    channel_game_music->setChecked(UISettings::values.channel_game_music.GetValue());
-    SettingsPage::AddRow(look_rows, tr("Game music"),
-                         tr("Channel: plays the music file you set for a game (Properties, artwork) "
-                            "while its tile is selected"),
-                         QStringLiteral("speaker-high"), Color::Accent(),
-                         SettingsPage::BindToggle(channel_game_music));
 
     // The slider shows brightness, so Light runs it the other way round from the stored tone.
     const int tone_sign = Spotlight::IsLight() ? -1 : 1;

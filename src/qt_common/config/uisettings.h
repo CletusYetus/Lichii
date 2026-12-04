@@ -155,13 +155,20 @@ struct Values {
     Setting<std::string> channel_highlight_color{linkage, {}, "channel_highlight_color",
                                                  Category::Ui};
     // Channel: the player's birthday as "MM-dd"; on that day the home says Happy birthday!
-    Setting<std::string> channel_birthday{linkage, "12-04", "channel_birthday", Category::Ui};
+    Setting<std::string> channel_birthday{linkage, "12-30", "channel_birthday", Category::Ui};
     // Channel performance: frames per second for animations, memory for scaled pictures (MB),
     // moving pictures (GIF art) and the random tile effects.
     Setting<int> channel_fps{linkage, 60, "channel_fps", Category::Ui};
     Setting<int> channel_cache_mb{linkage, 128, "channel_cache_mb", Category::Ui};
     Setting<bool> channel_animated_art{linkage, true, "channel_animated_art", Category::Ui};
     Setting<bool> channel_effects{linkage, true, "channel_effects", Category::Ui};
+    // Channel: round icons for the buttons below the tiles instead of the glass bar.
+    Setting<bool> channel_bar_icons{linkage, false, "channel_bar_icons", Category::Ui};
+    // Channel grid: columns (1 to 6) and rows (1 to 4) of tiles, 0 to fit the window, and the
+    // tile height as a percentage of its width (40 to 100; 75 as before).
+    Setting<int> channel_grid_columns{linkage, 0, "channel_grid_columns", Category::Ui};
+    Setting<int> channel_grid_rows{linkage, 0, "channel_grid_rows", Category::Ui};
+    Setting<int> channel_tile_height{linkage, 75, "channel_tile_height", Category::Ui};
     Setting<bool> show_low_ram_warning{linkage, true, "show_low_ram_warning", Category::Ui};
     Setting<bool> pause_when_in_background{linkage,
                                            false,

@@ -64,7 +64,7 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
 
 private:
-    enum class Action { Picture, Name, Delete, Done, Count };
+    enum class Action { Picture, Name, Delete, Birthday, Done, Count };
 
     int UserCount() const;
     // Cards: one per user, then "Add user" while there's room.
@@ -78,6 +78,8 @@ private:
     void RunAction(int action);
     void ChangePicture();
     void ChangeName();
+    // The player's birthday (one for everyone, as in Settings), with a month and day picker.
+    void ChangeBirthday();
     // Asks first; never the last user.
     void DeleteUser();
     // Shows a picker over this page (keyboard or pictures) and gives it the keys.
