@@ -5248,12 +5248,17 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
                                                  QtCommon::system->HIDCore(), home_stack);
                 // Controller buttons drive the home only while no game is in front of it.
                 channel_home->SetInputAllowed([this] { return !emulation_running || game_suspended; });
-                channel_home->SetPlayerOnePointer([this]() -> std::optional<QPoint> {
-                    // Not for a key the layer sends itself: that is another player's button.
-                    if (pointer_layer == nullptr || pointer_layer->KeyPlayer() >= 0) {
-                        return std::nullopt;
-                    }
-                    return pointer_layer->ShownAt(0);
+                channel_home->SetPointerHooks({
+                    [this]() -> std::optional<QPoint> {
+                        return pointer_layer != nullptr ? pointer_layer->ShownAt(0)
+                                                        : std::nullopt;
+                    },
+                    [this] { return pointer_layer != nullptr ? pointer_layer->KeyPlayer() : -1; },
+                    [this] {
+                        if (pointer_layer != nullptr) {
+                            pointer_layer->Click(0);
+                        }
+                    },
                 });
                 channel_home->SetInputSubsystem(input_subsystem.get());
                 connect(channel_home, &Channel::Home::LaunchRequested, this,

@@ -1077,9 +1077,14 @@ void ConfigureDialog::BuildArtwork(int category) {
         }
         const bool moving = Channel::Art::IsAnimated(path);
         const QImage image = Channel::Art::Load(path, {3840, 3840});
-        if (image.isNull() || !Spotlight::HeroArt::Instance().SetCustom(id, image)) {
+        if (image.isNull()) {
             QMessageBox::warning(this, tr("Invalid Image"),
                                  tr("Select a PNG, JPEG, BMP, WebP or GIF image."));
+            return;
+        }
+        if (!Spotlight::HeroArt::Instance().SetCustom(id, image)) {
+            QMessageBox::warning(this, tr("Banner not saved"),
+                                 tr("The banner couldn't be saved. The previous banner is kept."));
             return;
         }
         if (!moving || !Channel::Art::SetAnimated(id, Channel::Art::Slot::Banner, path)) {

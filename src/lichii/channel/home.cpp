@@ -617,8 +617,8 @@ void Home::SetInputAllowed(std::function<bool()> allowed) {
     input_allowed = std::move(allowed);
 }
 
-void Home::SetPlayerOnePointer(std::function<std::optional<QPoint>()> where) {
-    player_one_pointer = std::move(where);
+void Home::SetPointerHooks(PointerHooks hooks) {
+    pointer_hooks = std::move(hooks);
 }
 
 void Home::ScheduleRebuild() {
@@ -1334,28 +1334,46 @@ void Home::keyPressEvent(QKeyEvent* event) {
         return;
     }
 
+    // Player 1's A, made by the controller navigation (neither typed nor sent by the pointer
+    // layer for a pad), acts on what player 1's pointer is on while it shows, whatever another
+    // player's pointer made the focus: on a tile it waits for hold or release, and anything
+    // else is clicked as player 1's pointer would click it.
+    const int key_player = pointer_hooks.key_player ? pointer_hooks.key_player() : -1;
+    if (IsActivation(event) && !event->spontaneous() && key_player < 0 &&
+        pointer_hooks.player_one_at) {
+        if (const std::optional<QPoint> where = pointer_hooks.player_one_at()) {
+            if (!event->isAutoRepeat()) {
+                const int tile = TileAt(Canvas::Map(this, QPointF(mapFromGlobal(*where))));
+                if (tile >= 0) {
+                    if (!IsGone(tile)) {
+                        Select(tile);
+                        StartHold(tile, HoldSource::Pad);
+                    }
+                } else if (pointer_hooks.player_one_click) {
+                    pointer_hooks.player_one_click();
+                }
+            }
+            event->accept();
+            return;
+        }
+    }
+
     // A press on a tile waits to see whether it is held (rearranging) or let go (open it).
     if (IsActivation(event) && zone == Zone::Grid) {
         if (event->isAutoRepeat()) {
             event->accept();
             return;
         }
-        // Player 1's A (made by the controller navigation, not typed) acts on the tile under
-        // player 1's pointer while it shows: another player's pointer may have moved `selected`.
-        if (!event->spontaneous() && player_one_pointer) {
-            if (const std::optional<QPoint> where = player_one_pointer()) {
-                const int tile = TileAt(Canvas::Map(this, QPointF(mapFromGlobal(*where))));
-                if (tile < 0 || IsGone(tile)) {
-                    event->accept();
-                    return;
-                }
-                if (tile != selected) {
-                    Select(tile);
-                }
-            }
-        }
         if (selected >= 0 && selected < count && selected / page_size == page &&
             !IsGone(selected)) {
+            if (key_player >= 0) {
+                // Sent by the pointer layer for a pad whose pointer is hidden (another player,
+                // or a pad read directly). Its release can't be watched here, so it opens the
+                // tile at once; rearranging stays with player 1, the mouse and the keyboard.
+                Activate();
+                event->accept();
+                return;
+            }
             // Keys the controller sends are made here, not by the system.
             StartHold(selected, event->spontaneous() ? HoldSource::Key : HoldSource::Pad);
             event->accept();

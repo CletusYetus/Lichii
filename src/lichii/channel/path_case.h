@@ -32,15 +32,16 @@ namespace Channel::PathCase {
 }
 
 // Judged from the folder's own entries: `names` lists them and `found(name)` asks the file system
-// whether `name` opens inside the folder. One entry looked up in the other case decides it, unless
-// the folder also lists that spelling, which is then a separate entry. Empty when no entry has a
-// letter to try (or the folder is empty), so the caller can ask again later.
+// whether `name` opens inside the folder. One entry that opens as listed (not a dangling link,
+// say) is looked up in the other case and decides it, unless the folder also lists that spelling,
+// which is then a separate entry. Empty when no entry can be tried (none opens, none has a
+// letter, or the folder is empty), so the caller can ask again later.
 template <typename Found>
 [[nodiscard]] std::optional<bool> LookupIgnoresCase(const std::vector<std::string>& names,
                                                     Found found) {
     for (const std::string& name : names) {
         const std::string swapped = SwapCase(name);
-        if (swapped.empty()) {
+        if (swapped.empty() || !found(name)) {
             continue;
         }
         if (std::find(names.begin(), names.end(), swapped) != names.end()) {

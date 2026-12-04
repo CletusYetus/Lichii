@@ -325,6 +325,12 @@ void PointerLayer::Poll() {
                 break;
             }
         }
+        // A pad mapped to the handheld slot is player 1's (the handheld controller reads as
+        // player 1 here), and the controller navigation already reads its buttons.
+        if (const auto& handheld = settings_players[HandheldIndex];
+            slot < 0 && handheld.connected && MappedTo(handheld, pad)) {
+            slot = 0;
+        }
         if (slot >= 0) {
             Input& in = inputs[static_cast<std::size_t>(slot)];
             if (!in.gyro_seen && pad.has_gyro) {

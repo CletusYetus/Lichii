@@ -77,6 +77,7 @@ struct DiskResult {
     QStringList searched;
     bool failed = false;
     bool ask_iidb = false;
+    bool custom = false; // The image is the user's own banner, read from its file.
 };
 
 DiskResult LoadOrLookUp(u64 program_id, const QString& title, const std::string& steamgriddb_key,
@@ -85,6 +86,7 @@ DiskResult LoadOrLookUp(u64 program_id, const QString& title, const std::string&
     for (const std::string_view extension : {CustomExtension, std::string_view{"jpg"}}) {
         if (QImage image(ArtPath(program_id, extension)); !image.isNull()) {
             out.image = std::move(image);
+            out.custom = extension == CustomExtension;
             return out;
         }
     }
@@ -201,7 +203,7 @@ void HeroArt::StartNext() {
             SearchIiDB(lookup, result.searched, result.failed);
             return;
         }
-        Finish(lookup, result.image, result.searched, result.failed);
+        Finish(lookup, result.image, result.searched, result.failed, result.custom);
     });
     watcher->setFuture(QtConcurrent::run(
         &pool, [lookup, key = UISettings::values.steamgriddb_api_key.GetValue(),
@@ -281,11 +283,14 @@ void HeroArt::SearchIiDB(const Lookup& lookup, QStringList searched, bool failed
 }
 
 void HeroArt::Finish(const Lookup& lookup, const QImage& image, const QStringList& searched,
-                     bool failed) {
+                     bool failed, bool from_custom) {
     running = false;
     pending.remove(lookup.program_id);
-    // A banner the user picked while this was looked up stays: it is shown already.
-    if (QFile::exists(ArtPath(lookup.program_id, CustomExtension))) {
+    // The user's banner changed while this was looked up: a newly picked one is in the cache
+    // already, an online find never replaces a picked file, and a picked file read here may have
+    // been removed since. Otherwise a picked banner read from its file is shown like any other.
+    const bool picked = QFile::exists(ArtPath(lookup.program_id, CustomExtension));
+    if (images.contains(lookup.program_id) || (from_custom ? !picked : picked)) {
         StartNext();
         return;
     }

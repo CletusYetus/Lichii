@@ -78,8 +78,16 @@ public:
 
     // Controller buttons drive the page only while this returns true (no game in front).
     void SetInputAllowed(std::function<bool()> allowed);
-    // Where player 1's pointer is on screen while it shows, for player 1's A; empty otherwise.
-    void SetPlayerOnePointer(std::function<std::optional<QPoint>()> where);
+    // What the pointer layer knows, for keys a controller sends.
+    struct PointerHooks {
+        // Where player 1's pointer is on screen while it shows; empty otherwise.
+        std::function<std::optional<QPoint>()> player_one_at;
+        // The player a key the layer is sending belongs to; -1 for any other key.
+        std::function<int()> key_player;
+        // Clicks under player 1's pointer, as the pointer itself would.
+        std::function<void()> player_one_click;
+    };
+    void SetPointerHooks(PointerHooks hooks);
     // Lets the Controllers page read controllers that press a button to join, and rumble them.
     void SetInputSubsystem(InputCommon::InputSubsystem* input) {
         input_subsystem = input;
@@ -229,7 +237,7 @@ private:
     const PlayTime::PlayTimeManager& playtime;
     ControllerNavigation* navigation;
     std::function<bool()> input_allowed;
-    std::function<std::optional<QPoint>()> player_one_pointer;
+    PointerHooks pointer_hooks;
     QList<Tile> tiles;
     QTimer rebuild_timer;
     // A tile chosen for a moment plays its game's music (Settings > Game music).

@@ -69,8 +69,9 @@ private:
 
     void StartNext();
     void SearchIiDB(const Lookup& lookup, QStringList searched, bool failed);
+    // from_custom: the image is the user's own banner, read from its file.
     void Finish(const Lookup& lookup, const QImage& image, const QStringList& searched,
-                bool failed);
+                bool failed, bool from_custom = false);
 
     QCache<u64, QImage> images;
     QSet<u64> pending;

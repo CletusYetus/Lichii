@@ -1463,9 +1463,14 @@ void ConfigurePerGame::BuildArtworkPage(int category) {
         }
         const bool moving = Channel::Art::IsAnimated(selected);
         const QImage image = Channel::Art::Load(selected, {3840, 3840});
-        if (image.isNull() || !Spotlight::HeroArt::Instance().SetCustom(title_id, image)) {
+        if (image.isNull()) {
             QMessageBox::warning(this, tr("Invalid Image"),
                                  tr("Select a PNG, JPEG, BMP, WebP or GIF image."));
+            return;
+        }
+        if (!Spotlight::HeroArt::Instance().SetCustom(title_id, image)) {
+            QMessageBox::warning(this, tr("Banner not saved"),
+                                 tr("The banner couldn't be saved. The previous banner is kept."));
             return;
         }
         // The still is saved now. An animation that can't be saved goes, rather than an older

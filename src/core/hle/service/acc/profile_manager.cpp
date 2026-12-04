@@ -117,6 +117,34 @@ bool ProfileManager::RemoveProfileAtIndex(std::size_t index) {
     return true;
 }
 
+bool ProfileManager::RemoveProfileAndSave(std::size_t index) {
+    if (index >= MAX_USERS || index >= user_count) {
+        return false;
+    }
+    const auto kept_profiles = profiles;
+    const auto kept_count = user_count;
+    const bool kept_save_needed = is_save_needed;
+    const auto uuid = profiles[index].user_uuid;
+
+    profiles[index] = ProfileInfo{};
+    std::stable_partition(profiles.begin(), profiles.end(),
+                          [](const ProfileInfo& profile) { return profile.user_uuid.IsValid(); });
+    if (IsScratch()) {
+        --user_count;
+    }
+    is_save_needed = true;
+    if (!WriteUserSaveFile()) {
+        profiles = kept_profiles;
+        user_count = kept_count;
+        is_save_needed = kept_save_needed;
+        return false;
+    }
+    if (!IsScratch()) {
+        Common::Nextendo::ClearAccount(uuid);
+    }
+    return true;
+}
+
 void ProfileManager::RemoveAllProfiles()
 {
     user_count = 0;
@@ -490,7 +518,9 @@ bool ProfileManager::WriteUserSaveFile() {
     bool written = false;
     {
         FS::IOFile save(temporary_path, FS::FileAccessMode::Write, FS::FileType::BinaryFile);
-        written = save.IsOpen() && save.SetSize(sizeof(ProfileDataRaw)) && save.WriteObject(raw);
+        // A buffered write can first fail when it is flushed or closed.
+        written = save.IsOpen() && save.SetSize(sizeof(ProfileDataRaw)) &&
+                  save.WriteObject(raw) && save.Commit() && save.Close();
     }
     std::error_code error;
     if (written) {

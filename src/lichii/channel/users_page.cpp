@@ -431,22 +431,11 @@ void UsersPage::DeleteUser() {
     // As Settings > Profiles deletes a profile: sign it out of Nextendo, then remove it.
     const auto account = Common::Nextendo::LoadAccount(*uuid);
     const int index = selected;
-    if (!manager.RemoveProfileAtIndex(static_cast<std::size_t>(index))) {
-        return;
-    }
-    // The deletion counts only once profiles.dat holds it (the file is replaced whole). If it
-    // can't be saved, the file still lists the user: reload it and give back the sign-in that
-    // removing cleared, so nothing is left half deleted.
-    if (!manager.WriteUserSaveFile()) {
-        manager.ResetUserSaveFile();
-        if (account) {
-            Common::Nextendo::SaveAccount(*uuid, *account);
-        }
+    // Deleted only once profiles.dat holds the deletion. If it can't be saved, the users in
+    // memory, the sign-in and the picture all stay as they were.
+    if (!manager.RemoveProfileAndSave(static_cast<std::size_t>(index))) {
         QMessageBox::warning(this, tr("User not deleted"),
                              tr("The user list couldn't be saved, so the user was kept."));
-        selected = std::clamp(selected, 0, std::max(0, UserCount() - 1));
-        emit Changed();
-        update();
         return;
     }
     if (account && !account->refresh_token.empty()) {

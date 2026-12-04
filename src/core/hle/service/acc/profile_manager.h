@@ -109,6 +109,9 @@ public:
 
     bool RemoveUser(Common::UUID uuid);
     bool RemoveProfileAtIndex(std::size_t index);
+    /// Removes the profile and saves profiles.dat. Only once the save succeeds is the profile's
+    /// Nextendo account cleared; if it fails, every profile stays as it was and this is false.
+    bool RemoveProfileAndSave(std::size_t index);
 
     bool SetProfileBase(Common::UUID uuid, const ProfileBase& profile_new);
     bool SetProfileBaseAndData(Common::UUID uuid, const ProfileBase& profile_new,

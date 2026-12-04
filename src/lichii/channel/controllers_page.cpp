@@ -673,6 +673,22 @@ void ControllersPage::PollPads() {
     if (++pad_refresh_ticks >= 60) {
         pad_refresh_ticks = 0;
         pads->Refresh();
+        // A controller unplugged during a search ends it. Only pads the reader lists (SDL and
+        // Joy-Con) can be checked; others keep searching until stopped.
+        if (!finding.empty()) {
+            const Common::ParamPackage sought(finding);
+            const std::string engine = sought.Get("engine", "");
+            if (engine == "sdl" || engine == "joycon") {
+                const auto listed = pads->Snapshot();
+                const std::string guid = sought.Get("guid", "");
+                const int port = sought.Get("port", 0);
+                if (std::none_of(listed.begin(), listed.end(), [&](const PadReader::Pad& pad) {
+                        return pad.guid == guid && pad.port == port;
+                    })) {
+                    StopFind();
+                }
+            }
+        }
     }
 
     // Rumbles: sent again before the pad stops by itself, stopped when their time is up.
