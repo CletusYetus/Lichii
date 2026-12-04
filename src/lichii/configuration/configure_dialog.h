@@ -248,6 +248,7 @@ private:
     QSlider* channel_grid_rows = nullptr;
     QSlider* channel_tile_height = nullptr; // In steps of 5%.
     std::optional<Settings::LauncherStyle> pending_launcher_style;
+    QCheckBox* alternate_home_screens = nullptr;
     QCheckBox* pause_menu_chord = nullptr;
     int controls_category = -1;
     QList<ArtworkGame> artwork_games;

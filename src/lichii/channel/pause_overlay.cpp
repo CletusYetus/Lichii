@@ -205,6 +205,12 @@ void PauseOverlay::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
     case Qt::Key_Space:
+        // Player 1's A (sent by the controller navigation, not typed) presses what player 1's
+        // pointer is on while it shows; another player's keys may have moved `selected`.
+        if (!event->spontaneous() && pointers != nullptr && pointers->IsShown(0)) {
+            pointers->Click(0);
+            return;
+        }
         Press(selected);
         return;
     case Qt::Key_Escape:

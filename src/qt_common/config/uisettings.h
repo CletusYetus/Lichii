@@ -120,6 +120,9 @@ struct Values {
 
     Setting<bool> first_start{linkage, true, "firstStart", Category::Ui};
     Setting<u32> last_seen_release{linkage, 0, "last_seen_release", Category::Ui};
+    // The Basic and Channel home screens, and the per-release chooser, are opt-in. While this is
+    // off the main window always shows Spotlight, whatever launcher_style holds.
+    Setting<bool> alternate_home_screens{linkage, false, "alternate_home_screens", Category::Ui};
     // Which home screen the main window shows: Spotlight (newest grid), Classic or Channel.
     Setting<Settings::LauncherStyle> launcher_style{linkage, Settings::LauncherStyle::Spotlight,
                                                     "launcher_style", Category::Ui};

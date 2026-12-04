@@ -54,6 +54,8 @@ public:
 
     // A press of A by a player on whatever is under their pointer, for tests and the mouse.
     void Click(int player);
+    // Whether the player's pointer shows now.
+    bool IsShown(int player) const;
 
 signals:
     void ActiveChanged(bool active);

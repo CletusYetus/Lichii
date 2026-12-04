@@ -1590,6 +1590,9 @@ void ConfigureDialog::ApplyConfiguration() {
     if (pending_launcher_style) {
         UISettings::values.launcher_style = *pending_launcher_style;
     }
+    if (alternate_home_screens != nullptr) {
+        UISettings::values.alternate_home_screens = alternate_home_screens->isChecked();
+    }
     if (pause_menu_chord != nullptr) {
         UISettings::values.pause_menu_chord = pause_menu_chord->isChecked();
     }
@@ -2833,6 +2836,10 @@ void ConfigureDialog::BuildGeneral(int general, int library, int controls) {
     auto* interface_style = new Spotlight::SegmentedControl(
         {tr("Basic"), tr("Lichii"), tr("Channel")}, Spotlight::SegmentedControl::Kind::Accent, 38);
     pending_launcher_style = UISettings::values.launcher_style.GetValue();
+    // Basic and Channel are opt-in; until then the Interface choice stays off.
+    alternate_home_screens = new QCheckBox(this);
+    alternate_home_screens->hide();
+    alternate_home_screens->setChecked(UISettings::values.alternate_home_screens.GetValue());
     for (int i = 0; i < static_cast<int>(interface_styles.size()); ++i) {
         if (interface_styles[i] == pending_launcher_style) {
             interface_style->SetCurrentIndex(i);
@@ -2844,7 +2851,15 @@ void ConfigureDialog::BuildGeneral(int general, int library, int controls) {
             });
     // A running game keeps its home screen until it closes.
     const bool game_running = system.IsPoweredOn();
-    interface_style->setEnabled(!game_running);
+    interface_style->setEnabled(!game_running && alternate_home_screens->isChecked());
+    connect(alternate_home_screens, &QCheckBox::toggled, interface_style,
+            [interface_style, game_running](bool on) {
+                interface_style->setEnabled(!game_running && on);
+            });
+    SettingsPage::AddRow(look_rows, tr("Other home screens"),
+                         tr("Offer the Basic window and the Channel TV home besides Lichii's own"),
+                         QStringLiteral("squares-four"), Color::Accent(),
+                         SettingsPage::BindToggle(alternate_home_screens));
     SettingsPage::AddRow(look_rows, tr("Interface"),
                          game_running ? tr("Close the game to change the home screen")
                                       : tr("Basic, Lichii or Channel home screen"),

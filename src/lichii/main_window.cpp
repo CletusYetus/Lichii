@@ -579,8 +579,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     this->config = std::make_unique<QtConfig>();
     const bool first_start = UISettings::values.first_start.GetValue();
     // Basic keeps the old window (system title bar, classic theme) for the whole session.
-    UISettings::SetClassicWindow(UISettings::values.launcher_style.GetValue() ==
-                                 Settings::LauncherStyle::Classic);
+    UISettings::SetClassicWindow(SavedLauncherStyle() == Settings::LauncherStyle::Classic);
 
     Common::Log::Filter filter;
     filter.ParseFilterString(Settings::values.log_filter.GetValue());
@@ -636,7 +635,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     Channel::Users::EnsureAvatars(QtCommon::system->GetProfileManager());
 
     // Open on the saved home screen straight away, so the window never shows another one first.
-    ApplyLauncherStyle(UISettings::values.launcher_style.GetValue());
+    ApplyLauncherStyle(SavedLauncherStyle());
 
     show();
 
@@ -786,7 +785,8 @@ MainWindow::MainWindow(bool has_broken_vulkan)
         LICHII_USE_PENDING_RELEASE_NOTES);
     // The home screen chooser shows once per release, in place of What's New.
     const bool ask_launcher_style = Channel::ShouldAskLauncherStyle(
-        build, UISettings::values.launcher_style_asked_release.GetValue(), launching_content);
+        build, UISettings::values.launcher_style_asked_release.GetValue(), launching_content,
+        UISettings::values.alternate_home_screens.GetValue());
     if (whats_new_action == WhatsNewDialog::StartupAction::Remember ||
         (ask_launcher_style && whats_new_action == WhatsNewDialog::StartupAction::Show)) {
         config->SaveLastSeenRelease(build);
@@ -933,7 +933,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
         }
     }
 
-    ApplyLauncherStyle(UISettings::values.launcher_style.GetValue());
+    ApplyLauncherStyle(SavedLauncherStyle());
     if (ask_launcher_style) {
         QTimer::singleShot(0, this, [this] { ShowLauncherStyleChooser(true); });
     } else if (whats_new_action == WhatsNewDialog::StartupAction::Show) {
@@ -5291,7 +5291,9 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
         show_basic();
         unload_channel();
     }
-    if (UISettings::values.launcher_style.GetValue() != active_launcher_style) {
+    // While the other home screens are off, the saved choice stays for when they are turned on.
+    if (UISettings::values.alternate_home_screens.GetValue() &&
+        UISettings::values.launcher_style.GetValue() != active_launcher_style) {
         UISettings::values.launcher_style = active_launcher_style;
     }
     const bool classic = active_launcher_style == Settings::LauncherStyle::Classic;
@@ -5443,8 +5445,15 @@ void MainWindow::OfferRestartForWindowLook() {
     }
 }
 
+Settings::LauncherStyle MainWindow::SavedLauncherStyle() {
+    return Channel::EffectiveLauncherStyle(UISettings::values.launcher_style.GetValue(),
+                                           Settings::LauncherStyle::Spotlight,
+                                           UISettings::values.alternate_home_screens.GetValue());
+}
+
 void MainWindow::ShowLauncherStyleChooser(bool startup) {
-    if (emulation_running || findChild<Channel::StyleChooser*>()) {
+    if (emulation_running || findChild<Channel::StyleChooser*>() ||
+        !UISettings::values.alternate_home_screens.GetValue()) {
         return;
     }
     home_stack->setEnabled(false);
@@ -6010,8 +6019,8 @@ void MainWindow::OnConfigure() {
     }
     InitializeHotkeys();
 
-    if (UISettings::values.launcher_style.GetValue() != active_launcher_style) {
-        ApplyLauncherStyle(UISettings::values.launcher_style.GetValue());
+    if (SavedLauncherStyle() != active_launcher_style) {
+        ApplyLauncherStyle(SavedLauncherStyle());
     }
     if (channel_home) {
         channel_home->Refresh();

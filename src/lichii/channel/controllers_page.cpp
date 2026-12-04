@@ -499,6 +499,10 @@ bool ControllersPage::StartRumble(const std::string& device_params, qint64 durat
     }
     // SDL accepts vibration on pads without a motor; asking the driver tests the pad once.
     if (!rumble.device || (must_vibrate && !rumble.device->IsVibrationEnabled())) {
+        // A join buzz may still run on this device: stop it, nothing else will once it's gone.
+        if (rumble.device) {
+            rumble.device->SetVibration(StopVibration);
+        }
         rumbles.erase(key);
         return false;
     }

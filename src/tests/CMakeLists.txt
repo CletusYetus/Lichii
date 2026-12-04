@@ -618,6 +618,7 @@ add_executable(channel_tests
     channel/grid_math.cpp
     channel/launcher_style.cpp
     channel/order.cpp
+    channel/path_case.cpp
     channel/players.cpp
     channel/pointer_math.cpp
 )

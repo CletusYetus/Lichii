@@ -12,6 +12,8 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QFileInfo>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QKeyEvent>
@@ -52,6 +54,7 @@
 #include "lichii/channel/motion.h"
 #include "lichii/channel/music.h"
 #include "lichii/channel/order.h"
+#include "lichii/channel/path_case.h"
 #include "lichii/channel/sounds.h"
 #include "lichii/game/artwork_image.h"
 #include "lichii/game/game_list.h"
@@ -114,15 +117,30 @@ void CollectGames(const QStandardItem* parent, QList<Tile>& out, QSet<QString>& 
     }
 }
 
+// Whether the folder ignores letter case, asked of the file system once per folder.
+bool FolderIgnoresCase(const QString& folder) {
+#if defined(_WIN32) || defined(__APPLE__)
+    constexpr bool usual = true; // What these systems' folders do unless set up otherwise.
+#else
+    constexpr bool usual = false;
+#endif
+    static QHash<QString, bool> known;
+    if (const auto it = known.constFind(folder); it != known.cend()) {
+        return *it;
+    }
+    const bool ignores = PathCase::FolderIgnoresCase(
+        folder.toStdString(),
+        [](const std::string& path) { return QFileInfo::exists(QString::fromStdString(path)); },
+        usual);
+    known.insert(folder, ignores);
+    return ignores;
+}
+
 // Paths compare the same however their separators were written, and their letter case where the
-// file system ignores it.
+// folder ignores it.
 QString PathKey(const QString& path) {
     const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(path));
-#ifdef _WIN32
-    return clean.toCaseFolded();
-#else
-    return clean;
-#endif
+    return FolderIgnoresCase(QFileInfo(clean).path()) ? clean.toCaseFolded() : clean;
 }
 
 // Fills rect with the picture, cropped to its shape; scaled once and kept in the picture cache.

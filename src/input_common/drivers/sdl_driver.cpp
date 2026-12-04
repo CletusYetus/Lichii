@@ -1274,6 +1274,18 @@ Common::Input::DriverResult SDLDriver::SetVibration(
 bool SDLDriver::IsVibrationEnabled(const PadIdentifier& identifier) {
     const auto joystick =
         GetSDLJoystickByGUID(identifier.guid.RawString(), static_cast<int>(identifier.port));
+    if (!joystick) {
+        return false;
+    }
+    // SDL knows whether the pad has rumble motors. The test below can't tell: with no motor, its
+    // zero-strength stop may succeed without reaching the driver.
+    if (SDL_Joystick* const sdl_joystick = joystick->GetSDLJoystick();
+        sdl_joystick != nullptr &&
+        !SDL_GetBooleanProperty(SDL_GetJoystickProperties(sdl_joystick),
+                                SDL_PROP_JOYSTICK_CAP_RUMBLE_BOOLEAN, false)) {
+        joystick->EnableVibration(false);
+        return false;
+    }
 
     static constexpr Common::Input::VibrationStatus test_vibration{
         .low_amplitude = 1.0f / 0xFFFF,

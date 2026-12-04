@@ -160,6 +160,11 @@ void PointerLayer::Hover(int index) {
     sending = false;
 }
 
+bool PointerLayer::IsShown(int index) const {
+    return index >= 0 && index < MaxPlayers && active &&
+           players[static_cast<std::size_t>(index)].visible;
+}
+
 void PointerLayer::Click(int index) {
     const auto& player = players[static_cast<std::size_t>(index)];
     const QPointF pos(player.position.x, player.position.y);

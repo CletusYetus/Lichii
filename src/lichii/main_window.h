@@ -460,6 +460,8 @@ private slots:
     void ApplyLauncherStyle(Settings::LauncherStyle style);
     void SetHomeInlineEmulation(bool running);
     void ShowLauncherStyleChooser(bool startup);
+    // The saved home screen, or Spotlight while the other home screens are turned off.
+    static Settings::LauncherStyle SavedLauncherStyle();
     /// Basic's old window, or back from it: the frame and theme change only at a restart.
     void OfferRestartForWindowLook();
     /// The old status bar's buttons (Basic): renderer, GPU accuracy, console mode, filter,

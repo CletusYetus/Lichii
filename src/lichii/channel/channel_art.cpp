@@ -123,22 +123,13 @@ QImage Load(const QString& path, QSize fit) {
     reader.setAutoTransform(true);
     reader.setDecideFormatFromContent(true);
     const QSize size = reader.size();
-    bool bounded = false;
     if (size.isValid() && fit.isValid() &&
         (size.width() > fit.width() || size.height() > fit.height())) {
         reader.setScaledSize(size.scaled(fit, Qt::KeepAspectRatio).expandedTo(QSize(1, 1)));
-        bounded = true;
     }
-    // Very large pictures are fine when they are scaled down as they are read. A picture whose
-    // size isn't known up front keeps Qt's usual allocation limit.
-    const int limit = QImageReader::allocationLimit();
-    if (bounded) {
-        QImageReader::setAllocationLimit(0);
-    }
+    // Qt's allocation limit stays on: some formats (PNG) decode at full size before scaling, so
+    // a picture too big for it fails to load instead of using gigabytes.
     QImage image = reader.read();
-    if (bounded) {
-        QImageReader::setAllocationLimit(limit);
-    }
     if (!image.isNull() && fit.isValid() &&
         (image.width() > fit.width() || image.height() > fit.height())) {
         image = image.scaled(fit, Qt::KeepAspectRatio, Qt::SmoothTransformation);
