@@ -770,7 +770,8 @@ void ControllersPage::keyPressEvent(QKeyEvent* event) {
         event->key() == Qt::Key_Up || event->key() == Qt::Key_Down) {
         pointer_aim = false;
     }
-    if (activate && pointer_aim && (hover_card >= 0 || hover_action >= 0)) {
+    if (activate && pointer_aim && !event->spontaneous() &&
+        (hover_card >= 0 || hover_action >= 0)) {
         // The pointer's A (or Enter with the mouse on something) works like a click there.
         if (hover_card >= 0) {
             ClickCard(hover_card);
@@ -883,6 +884,7 @@ void ControllersPage::leaveEvent(QEvent* event) {
     QWidget::leaveEvent(event);
     hover_card = -1;
     hover_action = -1;
+    pointer_aim = false;
     update();
 }
 

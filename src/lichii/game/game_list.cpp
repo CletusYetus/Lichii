@@ -201,11 +201,11 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
         row->addWidget(close);
         connect(classic_filter_edit, &QLineEdit::textChanged, this, &GameList::SetFilterText);
         connect(classic_filter_edit, &QLineEdit::returnPressed, this, [this] {
-            if (result_count == 1) {
-                const QString text = classic_filter_edit->text();
+            if (result_count == 1 && !m_populating) {
+                // Clearing the filter lists every game again, which moves first_result.
+                const QPersistentModelIndex found = first_result;
                 classic_filter_edit->clear();
-                Q_UNUSED(text);
-                ValidateEntry(first_result);
+                ValidateEntry(found);
             }
         });
         connect(close, &QToolButton::clicked, this, [this] {

@@ -2555,15 +2555,7 @@ bool ConfigurePerGame::SaveCustomMetadata(bool show_error) {
         UISettings::values.is_game_list_reload_pending.exchange(true);
         emit CustomArtworkChanged(title_id);
     }
-    if (!pending_custom_icon.isNull()) {
-        // The moving copy of the icon, used only by the Channel tiles.
-        if (pending_moving_icon.isEmpty()) {
-            Channel::Art::ClearAnimated(title_id, Channel::Art::Slot::Icon);
-        } else {
-            Channel::Art::SetAnimated(title_id, Channel::Art::Slot::Icon, pending_moving_icon);
-            pending_moving_icon.clear();
-        }
-    }
+    const bool icon_staged = !pending_custom_icon.isNull();
     if (!pending_custom_icon.isNull() && icon_in_file) {
         // Written into the NUP or NX file once this dialog has released it. The local artwork,
         // which would hide it, is removed when the write succeeds.
@@ -2583,6 +2575,15 @@ bool ConfigurePerGame::SaveCustomMetadata(bool show_error) {
         UpdateRemoveIconButton();
         UISettings::values.is_game_list_reload_pending.exchange(true);
         emit CustomArtworkChanged(title_id);
+    }
+    if (icon_staged) {
+        // The moving copy of the icon, used only by the Channel tiles, once the icon is saved.
+        if (pending_moving_icon.isEmpty()) {
+            Channel::Art::ClearAnimated(title_id, Channel::Art::Slot::Icon);
+        } else {
+            Channel::Art::SetAnimated(title_id, Channel::Art::Slot::Icon, pending_moving_icon);
+            pending_moving_icon.clear();
+        }
     }
     const std::string new_title = ui->display_name->text().simplified().toStdString();
     if (title_id == 0 || new_title == initial_title) {

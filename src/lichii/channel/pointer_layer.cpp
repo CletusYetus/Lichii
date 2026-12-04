@@ -108,7 +108,9 @@ void PointerLayer::SetActive(bool new_active) {
     } else {
         poll_timer.stop();
         pad_refresh.stop();
-        for (auto& player : players) {
+        for (std::size_t i = 0; i < players.size(); ++i) {
+            LeaveHover(static_cast<int>(i));
+            auto& player = players[i];
             player.visible = false;
             player.trail.clear();
             player.velocity = {};
@@ -127,13 +129,28 @@ QWidget* PointerLayer::TargetAt(QPointF position) const {
     return target ? target : host;
 }
 
+void PointerLayer::LeaveHover(int index) {
+    auto& player = players[static_cast<std::size_t>(index)];
+    if (QWidget* last = player.hover_target) {
+        player.hover_target = nullptr;
+        QEvent leave(QEvent::Leave);
+        sending = true;
+        QCoreApplication::sendEvent(last, &leave);
+        sending = false;
+    }
+}
+
 void PointerLayer::Hover(int index) {
-    const auto& player = players[static_cast<std::size_t>(index)];
+    auto& player = players[static_cast<std::size_t>(index)];
     const QPointF pos(player.position.x, player.position.y);
     QWidget* target = TargetAt(pos);
+    if (target != player.hover_target) {
+        LeaveHover(index);
+    }
     if (!target) {
         return;
     }
+    player.hover_target = target;
     target->setProperty("channelPointerPlayer", index);
     const QPointF local = target->mapFrom(parentWidget(), pos);
     QMouseEvent move(QEvent::MouseMove, local, mapToGlobal(pos), Qt::NoButton, Qt::NoButton,
@@ -352,6 +369,7 @@ void PointerLayer::Poll() {
                 return;
             }
             // The focus moved by keys: the pointer steps aside so A acts on the focus.
+            LeaveHover(i);
             player.visible = false;
             player.trail.clear();
             repaint = true;
@@ -382,6 +400,7 @@ void PointerLayer::Poll() {
             player.last_nav_input = now;
             player.gyro_off = true;
             if (player.visible) {
+                LeaveHover(i);
                 player.visible = false;
                 player.trail.clear();
                 repaint = true;
@@ -441,6 +460,7 @@ void PointerLayer::Poll() {
             Hover(i);
         }
         if (player.visible && now - player.last_motion > HideAfterMs) {
+            LeaveHover(i);
             player.visible = false;
             player.trail.clear();
             repaint = true;

@@ -70,6 +70,7 @@ private:
         Pointer::Vec position;
         Pointer::Vec velocity;
         std::deque<QPointF> trail;
+        QPointer<QWidget> hover_target; // The widget the pointer last hovered.
         u64 buttons = 0;
         qint64 recentre_since = -1;
         qint64 last_motion = 0;
@@ -84,6 +85,8 @@ private:
     void SetActive(bool active);
     void Poll();
     void Hover(int player);
+    // The pointer hides or moves off: the widget it hovered gets a Leave event.
+    void LeaveHover(int player);
     void SendKey(int player, int key);
     void SendMenuKey(int player, int key);
     QWidget* TargetAt(QPointF position) const;

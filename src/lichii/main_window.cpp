@@ -1387,7 +1387,7 @@ void MainWindow::InitializeWidgets() {
     basic_layout->setContentsMargins(0, 0, 0, 0);
     home_stack->addWidget(basic_page);
     ui->horizontalLayout->addWidget(home_stack);
-    guide_timer.setInterval(16);
+    guide_timer.setInterval(33);
     connect(&guide_timer, &QTimer::timeout, this, &MainWindow::PollGuideButton);
     resume_timer.setInterval(16);
     connect(&resume_timer, &QTimer::timeout, this, &MainWindow::ResumeWhenButtonsReleased);

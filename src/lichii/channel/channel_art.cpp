@@ -293,7 +293,46 @@ Player& Player::Instance() {
     return *player;
 }
 
-Player::Player(QObject* parent) : QObject(parent) {}
+namespace {
+// A moving picture nothing asked a frame of for this long stops decoding until it shows again.
+constexpr qint64 UnseenMs = 1500;
+} // namespace
+
+Player::Player(QObject* parent) : QObject(parent) {
+    clock.start();
+    sweep.setInterval(1000);
+    connect(&sweep, &QTimer::timeout, this, &Player::PauseUnseen);
+}
+
+void Player::FrameReady() {
+    if (frame_pending) {
+        return;
+    }
+    frame_pending = true;
+    QTimer::singleShot(Theme::FrameMs(), this, [this] {
+        frame_pending = false;
+        emit FrameChanged();
+    });
+}
+
+void Player::PauseUnseen() {
+    const qint64 now = clock.elapsed();
+    bool any_running = false;
+    for (const auto& entry : entries) {
+        if (entry->movie == nullptr || entry->idle) {
+            continue;
+        }
+        if (now - entry->last_used > UnseenMs && entry->movie->state() == QMovie::Running) {
+            entry->movie->setPaused(true);
+            entry->idle = true;
+        } else {
+            any_running = true;
+        }
+    }
+    if (!any_running) {
+        sweep.stop();
+    }
+}
 
 Player::~Player() = default;
 
@@ -313,12 +352,14 @@ Player::Entry& Player::Find(const QString& key, const QString& path, int max_sid
                 movie->setScaledSize(size.scaled(fit, Qt::KeepAspectRatio));
             }
             if (movie->isValid()) {
-                connect(movie.get(), &QMovie::frameChanged, this, [this] { emit FrameChanged(); });
+                connect(movie.get(), &QMovie::frameChanged, this, &Player::FrameReady);
                 movie->jumpToFrame(0);
                 entry->still = movie->currentImage();
                 if (active) {
                     movie->start();
+                    sweep.start();
                 }
+                entry->last_used = clock.elapsed();
                 entry->movie = std::move(movie);
                 entry->missing = false;
             }
@@ -336,6 +377,15 @@ QImage Player::FrameOf(Entry& entry) const {
         return {};
     }
     if (entry.movie != nullptr) {
+        entry.last_used = clock.elapsed();
+        if (entry.idle && active) {
+            // Shown again: it plays on.
+            entry.idle = false;
+            entry.movie->setPaused(false);
+            if (!sweep.isActive()) {
+                const_cast<QTimer&>(sweep).start();
+            }
+        }
         const QImage frame = entry.movie->currentImage();
         return frame.isNull() ? entry.still : frame;
     }
@@ -368,10 +418,17 @@ void Player::SetActive(bool active_) {
         return;
     }
     active = active_;
+    if (active) {
+        sweep.start();
+    } else {
+        sweep.stop();
+    }
     for (const auto& entry : entries) {
         if (entry->movie == nullptr) {
             continue;
         }
+        entry->idle = false;
+        entry->last_used = clock.elapsed();
         if (active) {
             if (entry->movie->state() == QMovie::NotRunning) {
                 entry->movie->start();

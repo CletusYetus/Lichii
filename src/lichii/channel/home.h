@@ -13,6 +13,7 @@
 #include <QList>
 #include <QPixmap>
 #include <QPointer>
+#include <QRegion>
 #include <QTimer>
 #include <QVariantAnimation>
 #include <QWidget>
@@ -270,6 +271,8 @@ private:
     QTimer effect_timer;
     QElapsedTimer effect_clock;
     bool was_animating = false;
+    bool was_whole = false; // Last frame repainted everything, not just effect tiles.
+    QRegion effect_region;  // Where the TV effects drew last frame, in widget pixels.
     qint64 next_effect_at = -1; // When the next random tile acts up.
     QElapsedTimer quiet;
     QElapsedTimer overlay_closed; // Since the Controllers or Multiplayer page last closed.

@@ -5,10 +5,12 @@
 
 #include <memory>
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QImage>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 
 #include "common/common_types.h"
 
@@ -93,6 +95,8 @@ private:
         std::unique_ptr<QMovie> movie;
         QImage still;
         bool missing = true;
+        mutable qint64 last_used = 0; // When a frame was last asked for, on `clock`.
+        mutable bool idle = false;    // Paused because nothing showed it lately.
     };
 
     explicit Player(QObject* parent);
@@ -100,8 +104,16 @@ private:
     Entry& Find(const QString& key, const QString& path, int max_side);
     QImage FrameOf(Entry& entry) const;
 
+    // A frame changed: tells the pages once per menu frame, however many pictures move.
+    void FrameReady();
+    // Pauses the moving pictures nothing has shown for a while (other pages, closed banners).
+    void PauseUnseen();
+
     QHash<QString, std::shared_ptr<Entry>> entries;
     bool active = false;
+    bool frame_pending = false;
+    QElapsedTimer clock;
+    QTimer sweep;
 };
 
 // Paints the Channel backdrop: the custom background when one is set, under a wash that keeps

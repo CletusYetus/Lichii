@@ -9,6 +9,7 @@
 #include <numbers>
 #include <vector>
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -225,12 +226,13 @@ public:
         }
     }
 
-    void Play(const QString& file) {
+    // False when the file couldn't be opened.
+    bool Play(const QString& file) {
         if (file != path) {
             Close();
             if (!Mci(QStringLiteral("open \"%1\" type mpegvideo alias %2")
                          .arg(QDir::toNativeSeparators(file), alias))) {
-                return;
+                return false;
             }
             path = file;
         }
@@ -242,6 +244,7 @@ public:
                 fade.start();
             }
         }
+        return true;
     }
 
     void Pause() {
@@ -318,8 +321,7 @@ public:
         menu_track.SetLevel(
             std::clamp(UISettings::values.channel_music_volume.GetValue(), 0, 100) * 280 / 50);
         // The player's own menu music, else Lichii's ambience.
-        if (const QString own = Art::MenuMusicPath(); !own.isEmpty()) {
-            menu_track.Play(own);
+        if (const QString own = Art::MenuMusicPath(); !own.isEmpty() && menu_track.Play(own)) {
             return;
         }
         const QString ambient = AmbientFile();
@@ -336,7 +338,12 @@ public:
     }
 
 private:
-    Player() = default;
+    Player() {
+        // Closed while the application still runs, not when statics are destroyed after it.
+        if (QCoreApplication* app = QCoreApplication::instance()) {
+            connect(app, &QCoreApplication::aboutToQuit, this, [this] { Release(); });
+        }
+    }
     ~Player() override {
         game_track.Close();
         menu_track.Close();

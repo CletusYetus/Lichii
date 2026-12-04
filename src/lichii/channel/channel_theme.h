@@ -129,6 +129,18 @@ inline void ApplyCacheLimit() {
 
 // True on the player's birthday (Settings > Birthday).
 inline bool Birthday() {
+    // Asked on every frame while the home animates: remember the answer for the setting and day.
+    static std::string cached_setting;
+    static QDate cached_today;
+    static bool cached = false;
+    const std::string& setting = UISettings::values.channel_birthday.GetValue();
+    const QDate now = QDate::currentDate();
+    if (setting == cached_setting && now == cached_today) {
+        return cached;
+    }
+    cached_setting = setting;
+    cached_today = now;
+    cached = [] {
     const QDate day = QDate::fromString(
         QStringLiteral("2000-") + QString::fromStdString(UISettings::values.channel_birthday.GetValue()),
         QStringLiteral("yyyy-MM-dd"));
@@ -140,6 +152,8 @@ inline bool Birthday() {
         return today.month() == 2 && today.day() == 28;
     }
     return today.month() == day.month() && today.day() == day.day();
+    }();
+    return cached;
 }
 
 // Draws `image` filling `rect` (cropped to its shape), from a copy scaled once to the size it

@@ -1967,6 +1967,10 @@ void Home::hideEvent(QHideEvent* event) {
     QWidget::hideEvent(event);
     Art::Player::Instance().SetActive(false);
     music_timer.stop();
+    // Nothing to animate or watch while hidden; showEvent starts them again.
+    effect_timer.stop();
+    clock_timer.stop();
+    pad_watch.stop();
     Music::SetGame(0);
     Music::SetHome(false);
     CancelHold();
@@ -2057,6 +2061,9 @@ void Home::CheckPlayerOne(bool startup) {
 
 void Home::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
+    effect_timer.start();
+    clock_timer.start();
+    pad_watch.start();
     CheckPlayerOne(true);
     // Moving pictures play only when Settings allows them.
     Art::Player::Instance().SetActive(UISettings::values.channel_animated_art.GetValue());
@@ -2106,7 +2113,10 @@ void Home::TickEffects() {
             ++it;
         }
     }
+    // Something besides a TV effect moves, so the whole page repaints.
+    bool whole = false;
     if (antic.kind != Antic::Kind::None) {
+        whole = true;
         if (now >= antic.start + AnticLength(static_cast<int>(antic.kind))) {
             if (antic.kind == Antic::Kind::Walk || antic.kind == Antic::Kind::Hinge) {
                 // Gone until its page is left.
@@ -2120,10 +2130,14 @@ void Home::TickEffects() {
     }
     if (editing || now - logo_shake_start < 600) {
         any_active = true; // The tiles or the logo shake.
+        whole = true;
     }
+    // Nobody is looking while another window (a game, another program) is in front.
+    const bool in_front = isVisible() && window()->isActiveWindow();
     const bool birthday = Theme::Birthday();
-    if (birthday && isVisible() && !HasOverlay()) {
+    if (birthday && in_front && !HasOverlay()) {
         any_active = true; // The tiles dance.
+        whole = true;
     }
     const bool random_effects = UISettings::values.channel_effects.GetValue();
     if (next_effect_at < 0) {
@@ -2133,13 +2147,14 @@ void Home::TickEffects() {
         next_effect_at = now + EffectEvery;
         if (!random_effects) {
             // Settings turned the random effects off.
-        } else if (!any_active && isVisible() && !HasOverlay() &&
+        } else if (!any_active && in_front && !HasOverlay() &&
             slide.state() != QAbstractAnimation::Running &&
             QRandomGenerator::global()->bounded(100) < 26) {
             // Now and then an antic instead of a TV effect.
             StartAntic(now, false);
             any_active = antic.kind != Antic::Kind::None || !effects.isEmpty();
-        } else if (!any_active && isVisible() && !HasOverlay() &&
+            whole = whole || antic.kind != Antic::Kind::None;
+        } else if (!any_active && in_front && !HasOverlay() &&
             slide.state() != QAbstractAnimation::Running) {
             // One set on the page, picked at random; the focused tile stays still so its art is
             // easy to see.
@@ -2170,9 +2185,27 @@ void Home::TickEffects() {
         effect_timer.setInterval(interval);
     }
     if (any_active || was_animating) {
-        update();
+        if (whole || was_whole || slide.state() == QAbstractAnimation::Running) {
+            update();
+            effect_region = {};
+        } else {
+            // Only TV effects: repaint the tiles they are on (and where they were last frame).
+            QRegion region;
+            const int page_size = Grid::PageSize(Shape());
+            for (int slot = 0; slot < page_size; ++slot) {
+                const int index = page * page_size + slot;
+                const QString key = index < tiles.size() ? tiles[index].path
+                                                         : QStringLiteral("#slot%1").arg(slot);
+                if (effects.contains(key)) {
+                    region += Canvas::ToReal(this, TileRect(slot).adjusted(-14, -14, 14, 14));
+                }
+            }
+            update(region + effect_region);
+            effect_region = region;
+        }
     }
     was_animating = any_active;
+    was_whole = any_active && whole;
 }
 
 void Home::paintEvent(QPaintEvent*) {
@@ -2763,7 +2796,7 @@ void Banner::keyPressEvent(QKeyEvent* event) {
 }
 
 void Banner::mouseMoveEvent(QMouseEvent* event) {
-    focus_player = event->spontaneous() ? 0 : parentWidget()->property("channelPointerPlayer").toInt();
+    focus_player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
     const int b = ButtonAt(Canvas::Map(this, event->position()));
     setCursor(b >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
     if (b >= 0 && b != selected) {
@@ -3066,7 +3099,7 @@ void MultiplayerPanel::keyPressEvent(QKeyEvent* event) {
 
 void MultiplayerPanel::mouseMoveEvent(QMouseEvent* event) {
     focus_player =
-        event->spontaneous() ? 0 : parentWidget()->property("channelPointerPlayer").toInt();
+        event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
     const int row = RowAt(Canvas::Map(this, event->position()));
     setCursor(row >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
     if (row >= 0 && row != selected) {
