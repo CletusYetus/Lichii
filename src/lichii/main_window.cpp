@@ -107,9 +107,6 @@
 
 #include "util/clickable_label.h"
 #include "util/controller_navigation.h"
-#include "lichii/channel/dialog_keys.h"
-#include <QAbstractItemView>
-#include <QMenuBar>
 #include "util/overlay_dialog.h"
 
 #include "multiplayer/state.h"
@@ -1351,8 +1348,18 @@ void MainWindow::InitializeWidgets() {
     game_list = new GameList(QtCommon::vfs, QtCommon::provider.get(), *play_time_manager,
                              *QtCommon::system, this);
     game_list_placeholder = new GameListPlaceholder(this);
-    ui->menu_View->removeAction(ui->action_Show_Filter_Bar);
-    ui->action_Show_Filter_Bar->setCheckable(false);
+    if (UISettings::ClassicWindow()) {
+        // The old window keeps View > Show Filter Bar for the filter bar under the list.
+        ui->action_Show_Filter_Bar->setCheckable(true);
+        ui->action_Show_Filter_Bar->setChecked(UISettings::values.show_filter_bar.GetValue());
+        connect(game_list, &GameList::FilterBarClosed, this, [this] {
+            ui->action_Show_Filter_Bar->setChecked(false);
+            OnFocusLibrarySearch();
+        });
+    } else {
+        ui->menu_View->removeAction(ui->action_Show_Filter_Bar);
+        ui->action_Show_Filter_Bar->setCheckable(false);
+    }
     launcher = new Spotlight::Launcher(this, game_list, game_list_placeholder, running_title_bar,
                                        *play_time_manager,
                                        {.load_file = ui->action_Load_File,
@@ -1370,12 +1377,6 @@ void MainWindow::InitializeWidgets() {
     // The home screens share one slot: Spotlight (upstream's launcher), Basic and Channel.
     home_stack = new QStackedWidget(content);
     home_stack->addWidget(launcher);
-    launcher->EnableControllerNavigation(QtCommon::system->HIDCore(),
-                                         [this] { return !emulation_running; });
-    basic_navigation = new ControllerNavigation(QtCommon::system->HIDCore(), this);
-    // Queued: the controller reports presses while holding its own lock.
-    connect(basic_navigation, &ControllerNavigation::TriggerKeyboardEvent, this,
-            &MainWindow::BasicControllerKey, Qt::QueuedConnection);
     basic_page = new QWidget(home_stack);
     basic_page->setObjectName(QStringLiteral("basicHome"));
     auto* basic_layout = new QStackedLayout(basic_page);
@@ -1830,6 +1831,9 @@ void MainWindow::InitializeWidgets() {
             new Spotlight::FullscreenHint(Spotlight::FullscreenHint::Kind::Controls, this);
         fullscreen_shader_toast =
             new Spotlight::FullscreenHint(Spotlight::FullscreenHint::Kind::Shaders, this);
+    }
+    if (ingame_bar->Classic()) {
+        InitializeClassicStatusBar();
     }
     UpdateStatusButtons();
 }
@@ -3334,7 +3338,12 @@ bool MainWindow::OnShutdownBegin() {
     if (ui->action_Fullscreen->isChecked() && !close_pending) {
         HideFullscreen();
     }
-    ingame_bar->hide();
+    // The old status bar (Basic) stays on the game list; the in-game bar leaves with the game.
+    if (ingame_bar->Classic()) {
+        OnToggleStatusBar();
+    } else {
+        ingame_bar->hide();
+    }
     ingame_menu->hide();
 
     AllowOSSleep();
@@ -3571,7 +3580,11 @@ void MainWindow::OnEmulationStopped() {
 
     // Disable status bar updates
     status_bar_update_timer.stop();
-    ingame_bar->hide();
+    if (ingame_bar->Classic()) {
+        OnToggleStatusBar();
+    } else {
+        ingame_bar->hide();
+    }
     ingame_menu->hide();
     ingame_bar->SetShaderProgress(0, 0);
     ingame_bar->SetStats(0, 0, 0, false, {});
@@ -5195,7 +5208,7 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
                                                        : game_list_placeholder);
         launcher->SetMenuBarForced(true);
         show_page(basic_page);
-        // BasicControllerKey drives the list, so it can also reach the menu bar.
+        // Only the Channel home takes the controller.
         game_list->SetControllerNavigation(false);
         active_launcher_style = Settings::LauncherStyle::Classic;
     };
@@ -5257,7 +5270,7 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
             launcher->AttachLibrary();
             launcher->SetMenuBarForced(false);
             show_page(launcher);
-            // The launcher drives the list with the controller, with its buttons around it.
+            // Only the Channel home takes the controller.
             game_list->SetControllerNavigation(false);
             unload_channel();
             active_launcher_style = Settings::LauncherStyle::Spotlight;
@@ -5277,49 +5290,119 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
     }
 }
 
-void MainWindow::BasicControllerKey(Qt::Key key) {
-    if (active_launcher_style != Settings::LauncherStyle::Classic || emulation_running ||
-        !basic_page->isVisible()) {
-        return;
-    }
-    // An open menu takes the keys first (left and right move along the menu bar), then a
-    // settings window over the main window.
-    if (QWidget* popup = QApplication::activePopupWidget()) {
-        QKeyEvent press(QEvent::KeyPress, key == Qt::Key_Enter ? Qt::Key_Return : key,
-                        Qt::NoModifier);
-        QCoreApplication::sendEvent(popup, &press);
-        return;
-    }
-    if (!isActiveWindow()) {
-        Channel::SendKeyToDialog(this, key);
-        return;
-    }
-    const auto open_menu_bar = [this] {
-        const auto actions = menuBar()->actions();
-        if (menuBar()->isVisible() && !actions.isEmpty()) {
-            menuBar()->setActiveAction(actions.front());
+void MainWindow::InitializeClassicStatusBar() {
+    auto* bar = ingame_bar;
+    const auto make = [this](const char* object_name, QAction* menu_action, auto on_click) {
+        auto* button = new QPushButton();
+        button->setObjectName(QString::fromLatin1(object_name));
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setCheckable(true);
+        connect(button, &QPushButton::clicked, this, on_click);
+        if (menu_action != nullptr && menu_action->menu() != nullptr) {
+            button->setContextMenuPolicy(Qt::CustomContextMenu);
+            connect(button, &QPushButton::customContextMenuRequested, this,
+                    [button, menu_action](const QPoint& point) {
+                        menu_action->menu()->exec(button->mapToGlobal(point));
+                        button->repaint();
+                    });
         }
+        if (menu_action != nullptr) {
+            connect(menu_action, &QAction::changed, this, &MainWindow::RefreshClassicStatusBar);
+        }
+        return button;
     };
-    QAbstractItemView* view = game_list->CurrentView();
-    if (!home_library_available || view == nullptr || !view->isVisible()) {
-        if (key == Qt::Key_Up || key == Qt::Key_Enter || key == Qt::Key_Return) {
-            open_menu_bar();
+    classic_status = new ClassicStatus{};
+    auto* refresh = new QPushButton();
+    refresh->setIcon(QIcon::fromTheme(QStringLiteral("view-refresh")));
+    refresh->setObjectName(QStringLiteral("RefreshButton"));
+    refresh->setFocusPolicy(Qt::NoFocus);
+    connect(refresh, &QPushButton::clicked, this, &MainWindow::OnGameListRefresh);
+    classic_status->renderer =
+        make("RendererStatusBarButton", renderer_status_action, &MainWindow::OnToggleGraphicsAPI);
+    classic_status->gpu =
+        make("GPUStatusBarButton", gpu_accuracy_action, &MainWindow::OnToggleGpuAccuracy);
+    classic_status->dock =
+        make("DockingStatusBarButton", dock_status_action, &MainWindow::OnToggleDockedMode);
+    classic_status->filter =
+        make("TogglableStatusBarButton", filter_status_action, &MainWindow::OnToggleAdaptingFilter);
+    classic_status->aa = make("TogglableStatusBarButton", aa_status_action, [this] {
+        auto value = Settings::AntiAliasing(u32(Settings::values.anti_aliasing.GetValue()) + 1);
+        if (u32(value) > u32(Settings::EnumMetadata<Settings::AntiAliasing>::GetLast())) {
+            value = Settings::EnumMetadata<Settings::AntiAliasing>::GetFirst();
         }
+        Settings::values.anti_aliasing.SetValue(value);
+        UpdateAAText();
+    });
+    classic_status->volume = make("TogglableStatusBarButton", mute_action, [this] { OnMute(); });
+    classic_status->volume->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(classic_status->volume, &QPushButton::customContextMenuRequested, this,
+            [this](const QPoint& point) {
+                QMenu menu;
+                menu.addAction(Settings::values.audio_muted ? tr("Unmute") : tr("Mute"), this,
+                               [this] { OnMute(); });
+                menu.addAction(tr("Reset Volume"), this, [this] {
+                    Settings::values.volume.SetValue(100);
+                    UpdateVolumeUI();
+                    RefreshClassicStatusBar();
+                });
+                menu.exec(classic_status->volume->mapToGlobal(point));
+            });
+    if (volume_slider) {
+        connect(volume_slider, &QAbstractSlider::valueChanged, this,
+                &MainWindow::RefreshClassicStatusBar);
+    }
+    // Messages show in the stretch between the buttons and the game's numbers, as they did.
+    classic_status->message = new QLabel();
+    classic_status->message->setFrameStyle(QFrame::NoFrame);
+    classic_status->message->setContentsMargins(4, 0, 4, 0);
+    connect(bar, &QStatusBar::messageChanged, classic_status->message, &QLabel::setText);
+    int index = 0;
+    for (QWidget* widget : std::initializer_list<QWidget*>{
+             refresh, classic_status->renderer, classic_status->gpu, classic_status->dock,
+             classic_status->filter, classic_status->aa, classic_status->volume}) {
+        bar->insertPermanentWidget(index++, widget);
+    }
+    bar->insertPermanentWidget(index, classic_status->message, 1);
+    bar->setStyleSheet(QStringLiteral("QStatusBar::item{border: none;}"));
+    RefreshClassicStatusBar();
+}
+
+void MainWindow::RefreshClassicStatusBar() {
+    if (!classic_status) {
         return;
     }
-    if (key == Qt::Key_Escape) {
-        return;
-    }
-    if (!view->hasFocus()) {
-        view->setFocus(Qt::OtherFocusReason);
-    }
-    const QModelIndex before = view->currentIndex();
-    QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
-    QCoreApplication::sendEvent(view, &press);
-    if (key == Qt::Key_Up && view->currentIndex() == before) {
-        // Up from the first game opens the menu bar.
-        open_menu_bar();
-    }
+    const auto text = [this](const auto& map, auto value) {
+        const auto it = map.find(value);
+        return it == map.end() ? QString{}
+                               : ConfigurationShared::TranslateMapText(translator, it->second);
+    };
+    const auto api = Settings::values.renderer_backend.GetValue();
+    classic_status->renderer->setText(
+        text(ConfigurationShared::renderer_backend_texts_map, api).toUpper());
+    classic_status->renderer->setChecked(api == Settings::RendererBackend::Vulkan);
+    const auto accuracy = Settings::values.gpu_accuracy.GetValue();
+    classic_status->gpu->setText(
+        text(ConfigurationShared::gpu_accuracy_texts_map, accuracy).toUpper());
+    classic_status->gpu->setChecked(accuracy != Settings::GpuAccuracy::Low);
+    const auto console = Settings::values.use_docked_mode.GetValue();
+    classic_status->dock->setText(
+        text(ConfigurationShared::use_docked_mode_texts_map, console).toUpper());
+    classic_status->dock->setChecked(Settings::IsDockedMode());
+    classic_status->filter->setText(
+        text(ConfigurationShared::scaling_filter_texts_map, Settings::values.scaling_filter.GetValue())
+            .toUpper());
+    classic_status->filter->setChecked(true);
+    const auto aa = Settings::values.anti_aliasing.GetValue();
+    classic_status->aa->setText(aa == Settings::AntiAliasing::None
+                                    ? tr("NO AA")
+                                    : text(ConfigurationShared::anti_aliasing_texts_map, aa).toUpper());
+    classic_status->aa->setChecked(true);
+    const bool muted = Settings::values.audio_muted.GetValue();
+    classic_status->volume->setChecked(!muted);
+    classic_status->volume->setText(
+        muted ? tr("VOLUME: MUTE")
+              : tr("VOLUME: %1%", "Volume percentage (e.g. 50%)")
+                    .arg(static_cast<int>(Settings::values.volume.GetValue())));
 }
 
 void MainWindow::OfferRestartForWindowLook() {
@@ -6653,14 +6736,29 @@ void MainWindow::OnDataDialog() {
 }
 
 void MainWindow::OnFocusLibrarySearch() {
+    if (UISettings::ClassicWindow()) {
+        const bool shown = ui->action_Show_Filter_Bar->isChecked();
+        UISettings::values.show_filter_bar = shown;
+        game_list->SetFilterVisible(shown);
+        if (shown) {
+            game_list->SetFilterFocus();
+        } else {
+            game_list->ClearFilter();
+        }
+        return;
+    }
     game_list->SetFilterFocus();
 }
 
 void MainWindow::OnToggleStatusBar() {
     ingame_bar->SetCollapsed(!ui->action_Show_Status_Bar->isChecked());
-    // The old status bar (Basic) hides whole when switched off, as it always did.
-    ingame_bar->setVisible(emulation_running && !ingame_fullscreen && !loading_screen->isVisible() &&
-                           (!ingame_bar->Classic() || ui->action_Show_Status_Bar->isChecked()));
+    if (ingame_bar->Classic()) {
+        // The old status bar shows on the game list too, and hides whole when switched off.
+        ingame_bar->setVisible(ui->action_Show_Status_Bar->isChecked() && !ingame_fullscreen);
+        UpdateLetterboxBars();
+        return;
+    }
+    ingame_bar->setVisible(emulation_running && !ingame_fullscreen && !loading_screen->isVisible());
     UpdateLetterboxBars();
 }
 

@@ -166,10 +166,8 @@ InGameBar::InGameBar(QWidget* parent) : QStatusBar(parent), contents(new QWidget
             return l;
         };
         classic = new ClassicLabels{};
-        classic->shaders = label(false);
+        classic->shaders = label(true);
         classic->shaders->hide();
-        classic->renderer = label(true);
-        classic->mode = label(true);
         classic->speed = label(true);
         classic->speed->hide();
         classic->fps = label(true);
@@ -212,10 +210,6 @@ InGameBar::InGameBar(QWidget* parent) : QStatusBar(parent), contents(new QWidget
 }
 
 void InGameBar::SetConfiguration(const QString& renderer, const QString& mode) {
-    if (classic) {
-        classic->renderer->setText(renderer.toUpper());
-        classic->mode->setText(mode.toUpper());
-    }
     configuration->SetText(tr("%1 · %2").arg(renderer, mode));
 }
 
@@ -246,6 +240,10 @@ void InGameBar::SetStats(double fps, double generated, double frame_ms, bool at_
                                     ? tr("Frame: %1 ms").arg(frame_ms, 0, 'f', 2)
                                     : QString{});
         classic->fps->setToolTip(details);
+        if (!fps_known) {
+            // No game: the speed note leaves with it.
+            classic->speed->hide();
+        }
     }
 }
 

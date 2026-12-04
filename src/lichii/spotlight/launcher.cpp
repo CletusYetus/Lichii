@@ -2,11 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
-#include <cstdlib>
-#include <vector>
 
-#include <QAbstractButton>
-#include <QAbstractItemView>
 #include <QApplication>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -24,7 +20,6 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <QtMath>
 
-#include "lichii/channel/dialog_keys.h"
 #include "lichii/game/artwork_image.h"
 #include "lichii/game/game_grid.h"
 #include "lichii/game/game_list.h"
@@ -38,7 +33,6 @@
 #include "lichii/spotlight/nextendo_live.h"
 #include "lichii/spotlight/theme.h"
 #include "lichii/spotlight/top_bar.h"
-#include "lichii/util/controller_navigation.h"
 #include "qt_common/config/uisettings.h"
 
 namespace Spotlight {
@@ -209,194 +203,6 @@ void Launcher::AttachLibrary() {
 void Launcher::SetMenuBarForced(bool forced) {
     menu_forced = forced;
     UpdateChrome();
-}
-
-void Launcher::EnableControllerNavigation(Core::HID::HIDCore& hid_core,
-                                          std::function<bool()> allowed) {
-    if (navigation) {
-        return;
-    }
-    navigation_allowed = std::move(allowed);
-    navigation = new ControllerNavigation(hid_core, this);
-    // Queued: the controller reports presses while holding its own lock, and acting on one
-    // (opening settings, starting a game) takes that lock again.
-    connect(navigation, &ControllerNavigation::TriggerKeyboardEvent, this, &Launcher::ControllerKey,
-            Qt::QueuedConnection);
-}
-
-QList<QList<QWidget*>> Launcher::ControlRows() const {
-    struct Control {
-        QWidget* widget;
-        QRect area;
-    };
-    std::vector<Control> controls;
-    for (QWidget* widget : findChildren<QWidget*>()) {
-        if (!widget->isVisible() || !widget->isEnabled() ||
-            !(widget->focusPolicy() & Qt::TabFocus) || widget == games ||
-            games->isAncestorOf(widget) || widget->focusProxy() != nullptr) {
-            continue;
-        }
-        controls.push_back({widget, QRect(widget->mapTo(this, QPoint(0, 0)), widget->size())});
-    }
-    std::sort(controls.begin(), controls.end(), [](const Control& a, const Control& b) {
-        return a.area.center().y() < b.area.center().y();
-    });
-    QList<QList<QWidget*>> rows;
-    int row_y = -1000;
-    std::vector<Control> row;
-    const auto flush = [&] {
-        std::sort(row.begin(), row.end(),
-                  [](const Control& a, const Control& b) { return a.area.x() < b.area.x(); });
-        QList<QWidget*> widgets;
-        for (const auto& control : row) {
-            widgets.push_back(control.widget);
-        }
-        if (!widgets.isEmpty()) {
-            rows.push_back(widgets);
-        }
-        row.clear();
-    };
-    for (const auto& control : controls) {
-        // Controls whose middles sit within 16 px of each other share a row.
-        if (std::abs(control.area.center().y() - row_y) > 16) {
-            flush();
-            row_y = control.area.center().y();
-        }
-        row.push_back(control);
-    }
-    flush();
-    return rows;
-}
-
-void Launcher::FocusNearest(const QList<QWidget*>& row, int x) {
-    QWidget* best = nullptr;
-    int best_distance = 0;
-    for (QWidget* widget : row) {
-        const int middle = widget->mapTo(this, widget->rect().center()).x();
-        const int distance = std::abs(middle - x);
-        if (best == nullptr || distance < best_distance) {
-            best = widget;
-            best_distance = distance;
-        }
-    }
-    if (best) {
-        best->setFocus(Qt::TabFocusReason);
-    }
-}
-
-void Launcher::ControllerKey(Qt::Key key) {
-    if (!isVisible() || !isEnabled() || (navigation_allowed && !navigation_allowed())) {
-        return;
-    }
-    // An open menu takes the keys first, then a settings window over the launcher.
-    if (QWidget* popup = QApplication::activePopupWidget()) {
-        QKeyEvent press(QEvent::KeyPress, key == Qt::Key_Enter ? Qt::Key_Return : key,
-                        Qt::NoModifier);
-        QCoreApplication::sendEvent(popup, &press);
-        return;
-    }
-    if (!window()->isActiveWindow()) {
-        Channel::SendKeyToDialog(window(), key);
-        return;
-    }
-    QAbstractItemView* view = library_available ? games->CurrentView() : nullptr;
-    if (view && !view->isVisible()) {
-        view = nullptr;
-    }
-    const auto rows = ControlRows();
-    // Rows above the library come before it, rows below it (the online bar) after it.
-    const int library_top = view ? view->mapTo(this, QPoint(0, 0)).y() : height();
-    int above = 0;
-    while (above < rows.size() &&
-           rows[above].front()->mapTo(this, QPoint(0, 0)).y() < library_top) {
-        ++above;
-    }
-    QWidget* focus = QApplication::focusWidget();
-    int focus_row = -1;
-    int focus_column = -1;
-    for (int r = 0; r < rows.size() && focus_row < 0; ++r) {
-        focus_column = static_cast<int>(rows[r].indexOf(focus));
-        if (focus_column >= 0) {
-            focus_row = r;
-        }
-    }
-
-    if (focus_row < 0) {
-        // In the library, or nowhere yet: the d-pad moves through the games.
-        if (!view) {
-            if (!rows.isEmpty()) {
-                rows.front().front()->setFocus(Qt::TabFocusReason);
-            }
-            return;
-        }
-        if (!view->hasFocus()) {
-            view->setFocus(Qt::TabFocusReason);
-        }
-        if (key == Qt::Key_Escape) {
-            return;
-        }
-        const QModelIndex before = view->currentIndex();
-        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
-        QCoreApplication::sendEvent(view, &press);
-        if ((key == Qt::Key_Up || key == Qt::Key_Down) && view->currentIndex() == before) {
-            // Past the top row up into the buttons above the library; past the bottom row down
-            // into the bar below it.
-            const QRect item = view->visualRect(view->currentIndex());
-            const int x = item.isValid() ? view->viewport()->mapTo(this, item.center()).x()
-                                         : width() / 2;
-            if (key == Qt::Key_Up && above > 0) {
-                FocusNearest(rows[above - 1], x);
-            } else if (key == Qt::Key_Down && above < rows.size()) {
-                FocusNearest(rows[above], x);
-            }
-        }
-        return;
-    }
-
-    const auto& row = rows[focus_row];
-    const int x = focus->mapTo(this, focus->rect().center()).x();
-    switch (key) {
-    case Qt::Key_Left:
-        if (focus_column > 0) {
-            row[focus_column - 1]->setFocus(Qt::BacktabFocusReason);
-        }
-        break;
-    case Qt::Key_Right:
-        if (focus_column + 1 < row.size()) {
-            row[focus_column + 1]->setFocus(Qt::TabFocusReason);
-        }
-        break;
-    case Qt::Key_Up:
-        if (focus_row == above && view) {
-            view->setFocus(Qt::TabFocusReason);
-        } else if (focus_row > 0) {
-            FocusNearest(rows[focus_row - 1], x);
-        }
-        break;
-    case Qt::Key_Down:
-        if (focus_row == above - 1 && view) {
-            view->setFocus(Qt::TabFocusReason);
-        } else if (focus_row + 1 < rows.size()) {
-            FocusNearest(rows[focus_row + 1], x);
-        }
-        break;
-    case Qt::Key_Escape:
-        if (view) {
-            view->setFocus(Qt::TabFocusReason);
-        }
-        break;
-    case Qt::Key_Enter:
-    case Qt::Key_Return:
-        if (auto* button = qobject_cast<QAbstractButton*>(focus)) {
-            button->click();
-        } else {
-            QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
-            QCoreApplication::sendEvent(focus, &press);
-        }
-        break;
-    default:
-        break;
-    }
 }
 
 void Launcher::UpdateChrome() {

@@ -62,8 +62,6 @@ private:
 
     struct ClassicLabels {
         QLabel* shaders;
-        QLabel* renderer;
-        QLabel* mode;
         QLabel* speed;
         QLabel* fps;
         QLabel* frame;
