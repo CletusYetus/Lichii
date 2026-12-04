@@ -5193,6 +5193,7 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
                                                  QtCommon::system->HIDCore(), home_stack);
                 // Controller buttons drive the home only while no game is in front of it.
                 channel_home->SetInputAllowed([this] { return !emulation_running || game_suspended; });
+                channel_home->SetInputSubsystem(input_subsystem.get());
                 connect(channel_home, &Channel::Home::LaunchRequested, this,
                         &MainWindow::LaunchFromChannel);
                 connect(channel_home, &Channel::Home::ResumeRequested, this,

@@ -1,0 +1,270 @@
+// SPDX-FileCopyrightText: Copyright 2026 Lichii Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include <algorithm>
+#include <array>
+
+#include <fmt/format.h>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QImageReader>
+#include <QMovie>
+#include <QPainter>
+
+#include "common/fs/path_util.h"
+#include "lichii/channel/channel_art.h"
+#include "lichii/channel/channel_theme.h"
+
+namespace Channel::Art {
+
+namespace {
+
+constexpr std::array AnimatedSuffixes{"gif", "webp"};
+constexpr std::array BackgroundSuffixes{"gif", "webp", "png", "jpg", "jpeg", "bmp"};
+
+QString Folder() {
+    return QString::fromStdString(Common::FS::PathToUTF8String(
+        Common::FS::GetEdenPath(Common::FS::EdenPath::EdenDir) / "artwork" / "channel"));
+}
+
+QString Stem(u64 program_id, Slot slot) {
+    return Folder() + QStringLiteral("/%1_%2")
+                          .arg(QString::fromStdString(fmt::format("{:016X}", program_id)),
+                               slot == Slot::Icon ? QStringLiteral("icon")
+                                                  : QStringLiteral("banner"));
+}
+
+template <std::size_t N>
+QString Existing(const QString& stem, const std::array<const char*, N>& suffixes) {
+    for (const char* suffix : suffixes) {
+        const QString path = stem + QLatin1Char('.') + QLatin1String(suffix);
+        if (QFile::exists(path)) {
+            return path;
+        }
+    }
+    return {};
+}
+
+template <std::size_t N>
+void RemoveAll(const QString& stem, const std::array<const char*, N>& suffixes) {
+    for (const char* suffix : suffixes) {
+        QFile::remove(stem + QLatin1Char('.') + QLatin1String(suffix));
+    }
+}
+
+// Copies source to stem.<its suffix>, removing earlier copies under other suffixes.
+template <std::size_t N>
+bool CopyTo(const QString& stem, const std::array<const char*, N>& suffixes,
+            const QString& source) {
+    QString suffix = QFileInfo(source).suffix().toLower();
+    if (std::none_of(suffixes.begin(), suffixes.end(),
+                     [&](const char* s) { return suffix == QLatin1String(s); })) {
+        return false;
+    }
+    if (!QDir().mkpath(Folder())) {
+        return false;
+    }
+    const QString target = stem + QLatin1Char('.') + suffix;
+    const QString temporary = target + QStringLiteral(".part");
+    QFile::remove(temporary);
+    if (!QFile::copy(source, temporary)) {
+        return false;
+    }
+    RemoveAll(stem, suffixes);
+    return QFile::rename(temporary, target);
+}
+
+} // namespace
+
+QImage Load(const QString& path, QSize fit) {
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    reader.setDecideFormatFromContent(true);
+    const QSize size = reader.size();
+    if (size.isValid() && fit.isValid() &&
+        (size.width() > fit.width() || size.height() > fit.height())) {
+        reader.setScaledSize(size.scaled(fit, Qt::KeepAspectRatio).expandedTo(QSize(1, 1)));
+    }
+    // Very large pictures are fine: they are scaled down as they are read.
+    const int limit = QImageReader::allocationLimit();
+    QImageReader::setAllocationLimit(0);
+    QImage image = reader.read();
+    QImageReader::setAllocationLimit(limit);
+    if (!image.isNull() && fit.isValid() &&
+        (image.width() > fit.width() || image.height() > fit.height())) {
+        image = image.scaled(fit, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    return image;
+}
+
+bool IsAnimated(const QString& path) {
+    QImageReader reader(path);
+    reader.setDecideFormatFromContent(true);
+    return reader.supportsAnimation() && reader.imageCount() != 1;
+}
+
+QString Filter() {
+    return QObject::tr("Images (*.png *.jpg *.jpeg *.bmp *.webp *.gif);;All Files (*)");
+}
+
+QString AnimatedPath(u64 program_id, Slot slot) {
+    return program_id == 0 ? QString{} : Existing(Stem(program_id, slot), AnimatedSuffixes);
+}
+
+bool SetAnimated(u64 program_id, Slot slot, const QString& source) {
+    const bool ok = program_id != 0 && CopyTo(Stem(program_id, slot), AnimatedSuffixes, source);
+    Player::Instance().Reload();
+    return ok;
+}
+
+void ClearAnimated(u64 program_id, Slot slot) {
+    if (program_id != 0) {
+        RemoveAll(Stem(program_id, slot), AnimatedSuffixes);
+    }
+    Player::Instance().Reload();
+}
+
+QString BackgroundPath() {
+    return Existing(Folder() + QStringLiteral("/background"), BackgroundSuffixes);
+}
+
+bool SetBackground(const QString& source) {
+    const bool ok = CopyTo(Folder() + QStringLiteral("/background"), BackgroundSuffixes, source);
+    Player::Instance().Reload();
+    return ok;
+}
+
+void ClearBackground() {
+    RemoveAll(Folder() + QStringLiteral("/background"), BackgroundSuffixes);
+    Player::Instance().Reload();
+}
+
+Player& Player::Instance() {
+    static Player* player = new Player(nullptr);
+    return *player;
+}
+
+Player::Player(QObject* parent) : QObject(parent) {}
+
+Player::~Player() = default;
+
+Player::Entry& Player::Find(const QString& key, const QString& path, int max_side) {
+    auto it = entries.find(key);
+    if (it != entries.end()) {
+        return **it;
+    }
+    auto entry = std::make_shared<Entry>();
+    if (!path.isEmpty()) {
+        const QSize fit(max_side, max_side);
+        if (IsAnimated(path)) {
+            auto movie = std::make_unique<QMovie>(path);
+            movie->setCacheMode(QMovie::CacheNone);
+            const QSize size = QImageReader(path).size();
+            if (size.isValid() && (size.width() > max_side || size.height() > max_side)) {
+                movie->setScaledSize(size.scaled(fit, Qt::KeepAspectRatio));
+            }
+            if (movie->isValid()) {
+                connect(movie.get(), &QMovie::frameChanged, this, [this] { emit FrameChanged(); });
+                movie->jumpToFrame(0);
+                entry->still = movie->currentImage();
+                if (active) {
+                    movie->start();
+                }
+                entry->movie = std::move(movie);
+                entry->missing = false;
+            }
+        }
+        if (entry->movie == nullptr) {
+            entry->still = Load(path, fit);
+            entry->missing = entry->still.isNull();
+        }
+    }
+    return **entries.insert(key, std::move(entry));
+}
+
+QImage Player::FrameOf(Entry& entry) const {
+    if (entry.missing) {
+        return {};
+    }
+    if (entry.movie != nullptr) {
+        const QImage frame = entry.movie->currentImage();
+        return frame.isNull() ? entry.still : frame;
+    }
+    return entry.still;
+}
+
+QImage Player::Icon(u64 program_id) {
+    if (program_id == 0) {
+        return {};
+    }
+    const QString key = QStringLiteral("i%1").arg(program_id);
+    return FrameOf(Find(key, entries.contains(key) ? QString{} : AnimatedPath(program_id, Slot::Icon), 512));
+}
+
+QImage Player::Banner(u64 program_id) {
+    if (program_id == 0) {
+        return {};
+    }
+    const QString key = QStringLiteral("b%1").arg(program_id);
+    return FrameOf(Find(key, entries.contains(key) ? QString{} : AnimatedPath(program_id, Slot::Banner), 1280));
+}
+
+QImage Player::Background() {
+    const QString key = QStringLiteral("background");
+    return FrameOf(Find(key, entries.contains(key) ? QString{} : BackgroundPath(), 2560));
+}
+
+void Player::SetActive(bool active_) {
+    if (active == active_) {
+        return;
+    }
+    active = active_;
+    for (const auto& entry : entries) {
+        if (entry->movie == nullptr) {
+            continue;
+        }
+        if (active) {
+            if (entry->movie->state() == QMovie::NotRunning) {
+                entry->movie->start();
+            } else {
+                entry->movie->setPaused(false);
+            }
+        } else if (entry->movie->state() == QMovie::Running) {
+            entry->movie->setPaused(true);
+        }
+    }
+}
+
+void Player::Reload() {
+    entries.clear();
+    emit FrameChanged();
+}
+
+void PaintBackdrop(QPainter& painter, const QRectF& area) {
+    const QImage image = Player::Instance().Background();
+    if (image.isNull()) {
+        Theme::PaintBackdrop(painter, area);
+        return;
+    }
+    painter.save();
+    painter.setClipRect(area, Qt::IntersectClip);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    const QSizeF scaled = QSizeF(image.size()).scaled(area.size(), Qt::KeepAspectRatioByExpanding);
+    painter.drawImage(QRectF(area.center().x() - scaled.width() / 2,
+                             area.center().y() - scaled.height() / 2, scaled.width(),
+                             scaled.height()),
+                      image);
+    // A wash over the picture so the tiles and text stay easy to read.
+    QLinearGradient wash(area.topLeft(), area.bottomLeft());
+    QColor top = Theme::Backdrop();
+    QColor bottom = Theme::BackdropLow();
+    top.setAlpha(Theme::Light() ? 120 : 110);
+    bottom.setAlpha(Theme::Light() ? 150 : 150);
+    wash.setColorAt(0.0, top);
+    wash.setColorAt(1.0, bottom);
+    painter.fillRect(area, wash);
+    painter.restore();
+}
+
+} // namespace Channel::Art

@@ -171,6 +171,7 @@ private:
     std::optional<QString> renamed_title;
     bool title_changed{false};
     QImage pending_custom_icon;
+    QString pending_moving_icon; // A GIF picked as the icon: it moves on the Channel tiles.
     /// The game's own icon, shown again when the custom artwork is removed.
     QPixmap file_icon;
     bool has_custom_icon{false};

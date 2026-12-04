@@ -74,6 +74,7 @@
 #include "lichii/configuration/configure_ui.h"
 #include "lichii/configuration/configure_web.h"
 #include "lichii/configuration/shared_widget.h"
+#include "lichii/channel/channel_art.h"
 #include "lichii/game/artwork_image.h"
 #include "lichii/hotkeys.h"
 #include "lichii/spotlight/hero_art.h"
@@ -987,7 +988,7 @@ void ConfigureDialog::BuildArtwork(int category) {
     const auto pick_file = [this](const QString& title) {
         return QtCommon::Frontend::GetOpenFileName(
             title, QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
-            tr("Images (*.png *.jpg *.jpeg *.bmp *.webp);;All Files (*)"));
+            Channel::Art::Filter());
     };
     connect(choose_icon, &QAbstractButton::clicked, block, [this, current, refresh, pick_file] {
         const u64 id = current().first;
@@ -995,21 +996,24 @@ void ConfigureDialog::BuildArtwork(int category) {
         if (id == 0 || path.isEmpty()) {
             return;
         }
-        QFile file(path);
-        QImage image;
-        if (file.open(QIODevice::ReadOnly) && file.size() <= ArtworkImage::MaxBytes) {
-            image = ArtworkImage::SquareIcon(ArtworkImage::Decode(file.readAll()));
-        }
-        if (image.isNull() || !QtCommon::Game::SaveCustomArtwork(id, image)) {
+        // Any size works; a GIF also moves on the Channel tiles, its first frame shows elsewhere.
+        const bool moving = Channel::Art::IsAnimated(path);
+        const QImage image = ArtworkImage::SquareIcon(Channel::Art::Load(path, {4096, 4096}));
+        if (image.isNull() || !QtCommon::Game::SaveCustomArtwork(id, image) ||
+            (moving && !Channel::Art::SetAnimated(id, Channel::Art::Slot::Icon, path))) {
             QMessageBox::warning(this, tr("Invalid Image"),
-                                 tr("Select a PNG, JPEG, BMP or WebP image up to 8 MiB."));
+                                 tr("Select a PNG, JPEG, BMP, WebP or GIF image."));
             return;
+        }
+        if (!moving) {
+            Channel::Art::ClearAnimated(id, Channel::Art::Slot::Icon);
         }
         emit CustomArtworkChanged(id);
         refresh();
     });
     connect(remove_icon, &QAbstractButton::clicked, block, [this, current, refresh] {
         const u64 id = current().first;
+        Channel::Art::ClearAnimated(id, Channel::Art::Slot::Icon);
         if (id != 0 && QtCommon::Game::RemoveCustomArtwork(id)) {
             emit CustomArtworkChanged(id);
         }
@@ -1021,20 +1025,78 @@ void ConfigureDialog::BuildArtwork(int category) {
         if (id == 0 || path.isEmpty()) {
             return;
         }
-        const QImage image =
-            QFileInfo(path).size() <= 32LL * 1024 * 1024 ? QImage(path) : QImage{};
-        if (image.isNull() || !Spotlight::HeroArt::Instance().SetCustom(id, image)) {
+        const bool moving = Channel::Art::IsAnimated(path);
+        const QImage image = Channel::Art::Load(path, {3840, 3840});
+        if (image.isNull() || !Spotlight::HeroArt::Instance().SetCustom(id, image) ||
+            (moving && !Channel::Art::SetAnimated(id, Channel::Art::Slot::Banner, path))) {
             QMessageBox::warning(this, tr("Invalid Image"),
-                                 tr("Select a PNG, JPEG, BMP or WebP image up to 32 MiB."));
+                                 tr("Select a PNG, JPEG, BMP, WebP or GIF image."));
             return;
+        }
+        if (!moving) {
+            Channel::Art::ClearAnimated(id, Channel::Art::Slot::Banner);
         }
         refresh();
     });
     connect(remove_banner, &QAbstractButton::clicked, block, [current, refresh] {
+        Channel::Art::ClearAnimated(current().first, Channel::Art::Slot::Banner);
         Spotlight::HeroArt::Instance().ClearCustom(current().first);
         refresh();
     });
     refresh();
+
+    // The picture behind the Channel menu.
+    auto* channel = settings_page->AddSection(category, tr("Channel background"));
+    auto* background_block = new QWidget;
+    background_block->setProperty("spotlightTransparent", true);
+    auto* background_layout = new QVBoxLayout(background_block);
+    background_layout->setContentsMargins(0, 4, 0, 4);
+    background_layout->setSpacing(10);
+    auto* background_preview = new QLabel;
+    background_preview->setFixedSize(320, 180);
+    background_layout->addWidget(background_preview);
+    auto* background_buttons = new QHBoxLayout;
+    background_buttons->setSpacing(8);
+    auto* choose_background = SettingsPage::Manage(tr("Choose..."));
+    auto* remove_background = SettingsPage::Manage(tr("Remove"));
+    background_buttons->addWidget(choose_background);
+    background_buttons->addWidget(remove_background);
+    background_buttons->addStretch();
+    background_layout->addLayout(background_buttons);
+    auto* background_hint = SettingsPage::Text(
+        tr("Shown behind the tiles of the Channel menu, filling the window. Any size works; a "
+           "GIF moves."),
+        12, 400);
+    Spotlight::SetTextColor(background_hint, Color::TextMuted());
+    background_hint->setWordWrap(true);
+    background_layout->addWidget(background_hint);
+    channel->addWidget(background_block);
+    const auto refresh_background = [background_preview, remove_background] {
+        const QImage image = Channel::Art::Player::Instance().Background();
+        background_preview->setPixmap(ArtworkPreview(image, background_preview->size(),
+                                                     background_preview->devicePixelRatioF(),
+                                                     tr("Default background")));
+        remove_background->setEnabled(!image.isNull());
+    };
+    connect(choose_background, &QAbstractButton::clicked, background_block,
+            [this, pick_file, refresh_background] {
+                const QString path = pick_file(tr("Select Channel Background"));
+                if (path.isEmpty()) {
+                    return;
+                }
+                if (Channel::Art::Load(path, {64, 64}).isNull() ||
+                    !Channel::Art::SetBackground(path)) {
+                    QMessageBox::warning(this, tr("Invalid Image"),
+                                         tr("Select a PNG, JPEG, BMP, WebP or GIF image."));
+                    return;
+                }
+                refresh_background();
+            });
+    connect(remove_background, &QAbstractButton::clicked, background_block, [refresh_background] {
+        Channel::Art::ClearBackground();
+        refresh_background();
+    });
+    refresh_background();
 
     // Online sources: with a key, Lichii finds missing icons and banners by itself.
     auto* online = settings_page->AddSection(category, tr("Find pictures online"));

@@ -2,16 +2,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <cmath>
 
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 
+#include "common/input.h"
 #include "common/param_package.h"
 #include "common/settings.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
+#include "input_common/main.h"
+#include "lichii/channel/pad_reader.h"
+#include "qt_common/config/qt_config.h"
+#include "lichii/channel/channel_art.h"
 #include "lichii/channel/channel_theme.h"
 #include "lichii/channel/controllers_page.h"
 #include "lichii/channel/players.h"
@@ -23,6 +29,23 @@ namespace Channel {
 namespace {
 
 constexpr int Columns = 4;
+constexpr qint64 JoinRumbleMs = 450;
+constexpr qint64 ResendMs = 400;
+
+constexpr Common::Input::VibrationStatus StrongVibration{
+    .low_amplitude = 0.9f,
+    .low_frequency = 160.0f,
+    .high_amplitude = 0.9f,
+    .high_frequency = 320.0f,
+    .type = Common::Input::VibrationAmplificationType::Linear,
+};
+constexpr Common::Input::VibrationStatus StopVibration{
+    .low_amplitude = 0.0f,
+    .low_frequency = 160.0f,
+    .high_amplitude = 0.0f,
+    .high_frequency = 320.0f,
+    .type = Common::Input::VibrationAmplificationType::Linear,
+};
 
 QString TypeName(Settings::ControllerType type) {
     switch (type) {
@@ -246,16 +269,36 @@ void PaintDevice(QPainter& p, const QRectF& area, Settings::ControllerType type,
 
 } // namespace
 
-ControllersPage::ControllersPage(Core::HID::HIDCore& hid_core_, QWidget* parent)
-    : QWidget(parent), hid_core(hid_core_) {
+ControllersPage::ControllersPage(Core::HID::HIDCore& hid_core_, InputCommon::InputSubsystem* input_,
+                                 QWidget* parent)
+    : QWidget(parent), hid_core(hid_core_), input(input_),
+      pads(std::make_unique<PadReader>(input_)) {
     setObjectName(QStringLiteral("channelControllers"));
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
+    // Tells the pointer layer that controllers pressing a button here join rather than click.
+    setProperty("channelJoining", true);
+    clock.start();
+    pads->Refresh();
+    pad_timer.setInterval(16);
+    connect(&pad_timer, &QTimer::timeout, this, &ControllersPage::PollPads);
+    pad_timer.start();
+    connect(&Art::Player::Instance(), &Art::Player::FrameChanged, this,
+            qOverload<>(&QWidget::update));
+}
+
+ControllersPage::~ControllersPage() {
+    for (auto& [device, rumble] : rumbles) {
+        if (rumble.device) {
+            rumble.device->SetVibration(StopVibration);
+        }
+    }
 }
 
 void ControllersPage::SetEditable(bool editable_) {
     editable = editable_;
+    setProperty("channelJoining", editable);
     if (!editable) {
         picked = -1;
     }
@@ -278,9 +321,9 @@ QRectF ControllersPage::CardRect(int player) const {
 
 QRectF ControllersPage::ActionRect(int index) const {
     const int count = static_cast<int>(Action::Count);
-    const qreal w = std::clamp(width() * 0.17, 160.0, 280.0);
+    const qreal gap = 16;
+    const qreal w = std::clamp((width() - 64.0 - gap * (count - 1)) / count, 120.0, 250.0);
     const qreal h = 60;
-    const qreal gap = 18;
     const qreal total = w * count + gap * (count - 1);
     return QRectF((width() - total) / 2 + index * (w + gap), height() - h - 48, w, h);
 }
@@ -327,6 +370,9 @@ void ControllersPage::Pick(int player) {
         const int from = picked;
         picked = -1;
         if (Players::Swap(players, from, player)) {
+            if (finding_player == from || finding_player == player) {
+                finding_player = finding_player == from ? player : from;
+            }
             Apply({from, player});
         }
     }
@@ -345,6 +391,9 @@ void ControllersPage::Shift(int direction) {
         if (picked == from) {
             picked = to;
         }
+        if (finding_player == from || finding_player == to) {
+            finding_player = finding_player == from ? to : from;
+        }
         Apply({from, to});
     }
 }
@@ -354,10 +403,249 @@ void ControllersPage::ToggleConnection(int player) {
         return;
     }
     auto& players = Settings::values.players.GetValue();
-    if (!Players::Disconnect(players, player)) {
+    if (Players::Disconnect(players, player)) {
+        if (finding_player == player) {
+            StopFind();
+        }
+    } else {
         players[static_cast<std::size_t>(player)].connected = true;
+        if (const std::string device = DeviceOf(player); !device.empty()) {
+            StartRumble(device, JoinRumbleMs);
+        }
     }
     Apply({player});
+}
+
+std::string ControllersPage::DeviceOf(int player) {
+    if (player < 0 || player >= Players::MaxPlayers) {
+        return {};
+    }
+    const auto& setting = Settings::values.players.GetValue()[static_cast<std::size_t>(player)];
+    const Common::ParamPackage param(setting.buttons[Settings::NativeButton::A]);
+    const std::string engine = param.Get("engine", "");
+    if (engine != "sdl" && engine != "joycon") {
+        return {};
+    }
+    Common::ParamPackage device;
+    device.Set("engine", engine);
+    device.Set("guid", param.Get("guid", ""));
+    device.Set("port", param.Get("port", 0));
+    return device.Serialize();
+}
+
+void ControllersPage::StartRumble(const std::string& device_params, qint64 duration) {
+    const Common::ParamPackage source(device_params);
+    Common::ParamPackage params;
+    params.Set("engine", source.Get("engine", ""));
+    params.Set("guid", source.Get("guid", ""));
+    params.Set("port", source.Get("port", 0));
+    params.Set("output", true);
+    const std::string key = params.Serialize();
+    auto& rumble = rumbles[key];
+    if (!rumble.device) {
+        rumble.device = Common::Input::CreateOutputDevice(params);
+    }
+    if (!rumble.device) {
+        rumbles.erase(key);
+        return;
+    }
+    const qint64 now = clock.elapsed();
+    // A search keeps going; a short buzz never cuts a search short.
+    if (duration < 0 || rumble.until < 0) {
+        rumble.until = -1;
+    } else {
+        rumble.until = std::max(rumble.until, now + duration);
+    }
+    rumble.resend = now + ResendMs;
+    rumble.device->SetVibration(StrongVibration);
+}
+
+void ControllersPage::StopRumble(const std::string& device_params) {
+    const Common::ParamPackage source(device_params);
+    Common::ParamPackage params;
+    params.Set("engine", source.Get("engine", ""));
+    params.Set("guid", source.Get("guid", ""));
+    params.Set("port", source.Get("port", 0));
+    params.Set("output", true);
+    if (const auto it = rumbles.find(params.Serialize()); it != rumbles.end()) {
+        if (it->second.device) {
+            it->second.device->SetVibration(StopVibration);
+        }
+        rumbles.erase(it);
+    }
+}
+
+void ControllersPage::ToggleFind() {
+    if (!finding.empty()) {
+        StopFind();
+        return;
+    }
+    const std::string device = DeviceOf(selected);
+    if (device.empty() ||
+        !Settings::values.players.GetValue()[static_cast<std::size_t>(selected)].connected) {
+        return;
+    }
+    finding = device;
+    finding_player = selected;
+    StartRumble(device, -1);
+    update();
+}
+
+void ControllersPage::StopFind() {
+    if (finding.empty()) {
+        return;
+    }
+    StopRumble(finding);
+    finding.clear();
+    finding_player = -1;
+    update();
+}
+
+void ControllersPage::Join(const std::string& device_params) {
+    if (!editable || input == nullptr) {
+        return;
+    }
+    const Common::ParamPackage device(device_params);
+    const auto buttons = input->GetButtonMappingForDevice(device);
+    if (buttons.empty()) {
+        return;
+    }
+    const auto analogs = input->GetAnalogMappingForDevice(device);
+    const auto motions = input->GetMotionMappingForDevice(device);
+
+    // Player 1 goes to the first controller when it has none or only the keyboard; later ones take
+    // the first free player, and the keyboard's place only when every player is taken.
+    auto& players = Settings::values.players.GetValue();
+    int slot = -1;
+    if (!players[0].connected || IsKeyboard(players[0])) {
+        slot = 0;
+    }
+    for (int i = 0; slot < 0 && i < Players::MaxPlayers; ++i) {
+        if (!players[static_cast<std::size_t>(i)].connected) {
+            slot = i;
+        }
+    }
+    for (int i = 0; slot < 0 && i < Players::MaxPlayers; ++i) {
+        if (IsKeyboard(players[static_cast<std::size_t>(i)])) {
+            slot = i;
+        }
+    }
+    if (slot < 0) {
+        return;
+    }
+    auto& player = players[static_cast<std::size_t>(slot)];
+    for (int i = 0; i < Settings::NativeButton::NumButtons; ++i) {
+        const auto it = buttons.find(static_cast<Settings::NativeButton::Values>(i));
+        player.buttons[static_cast<std::size_t>(i)] =
+            it == buttons.end() ? std::string{} : it->second.Serialize();
+    }
+    for (int i = 0; i < Settings::NativeAnalog::NumAnalogs; ++i) {
+        const auto it = analogs.find(static_cast<Settings::NativeAnalog::Values>(i));
+        player.analogs[static_cast<std::size_t>(i)] =
+            it == analogs.end() ? std::string{} : it->second.Serialize();
+    }
+    for (int i = 0; i < Settings::NativeMotion::NumMotions; ++i) {
+        const auto it = motions.find(static_cast<Settings::NativeMotion::Values>(i));
+        player.motions[static_cast<std::size_t>(i)] =
+            it == motions.end() ? std::string{} : it->second.Serialize();
+    }
+    if (player.controller_type == Settings::ControllerType::Handheld ||
+        player.controller_type == Settings::ControllerType::GameCube) {
+        player.controller_type = Settings::ControllerType::ProController;
+    }
+    player.connected = true;
+    picked = -1;
+    selected = slot;
+    action = -1;
+    quiet_until = clock.elapsed() + 450;
+    Sounds::Click();
+    Apply({slot});
+    StartRumble(device_params, JoinRumbleMs);
+}
+
+void ControllersPage::ConnectKeyboard(int player_index) {
+    if (!editable || player_index < 0 || player_index >= Players::MaxPlayers) {
+        return;
+    }
+    auto& player = Settings::values.players.GetValue()[static_cast<std::size_t>(player_index)];
+    if (IsKeyboard(player)) {
+        // Keeps the keys this player was given in Settings > Controls.
+        player.connected = true;
+        Sounds::Click();
+        Apply({player_index});
+        return;
+    }
+    for (int i = 0; i < Settings::NativeButton::NumButtons; ++i) {
+        player.buttons[static_cast<std::size_t>(i)] =
+            InputCommon::GenerateKeyboardParam(QtConfig::default_buttons[static_cast<std::size_t>(i)]);
+    }
+    for (int i = 0; i < Settings::NativeAnalog::NumAnalogs; ++i) {
+        const auto& keys = QtConfig::default_analogs[static_cast<std::size_t>(i)];
+        player.analogs[static_cast<std::size_t>(i)] = InputCommon::GenerateAnalogParamFromKeys(
+            keys[0], keys[1], keys[2], keys[3],
+            QtConfig::default_stick_mod[static_cast<std::size_t>(i)], 0.5f);
+    }
+    for (int i = 0; i < Settings::NativeMotion::NumMotions; ++i) {
+        player.motions[static_cast<std::size_t>(i)] =
+            InputCommon::GenerateKeyboardParam(QtConfig::default_motions[static_cast<std::size_t>(i)]);
+    }
+    if (player.controller_type == Settings::ControllerType::GameCube) {
+        player.controller_type = Settings::ControllerType::ProController;
+    }
+    player.connected = true;
+    Sounds::Click();
+    Apply({player_index});
+}
+
+void ControllersPage::PollPads() {
+    const qint64 now = clock.elapsed();
+    if (++pad_refresh_ticks >= 60) {
+        pad_refresh_ticks = 0;
+        pads->Refresh();
+    }
+
+    // Rumbles: sent again before the pad stops by itself, stopped when their time is up.
+    for (auto it = rumbles.begin(); it != rumbles.end();) {
+        Rumble& rumble = it->second;
+        if (rumble.until >= 0 && now >= rumble.until) {
+            rumble.device->SetVibration(StopVibration);
+            it = rumbles.erase(it);
+            continue;
+        }
+        if (now >= rumble.resend) {
+            rumble.resend = now + ResendMs;
+            rumble.device->SetVibration(StrongVibration);
+        }
+        ++it;
+    }
+
+    // A controller no connected player uses joins when it presses a button.
+    const auto& players = Settings::values.players.GetValue();
+    const bool allowed = editable && isVisible() && window()->isActiveWindow();
+    for (const auto& pad : pads->Snapshot()) {
+        const std::string key = pad.guid + '|' + std::to_string(pad.port);
+        const u64 before = pad_buttons.contains(key) ? pad_buttons[key] : pad.buttons;
+        pad_buttons[key] = pad.buttons;
+        const u64 pressed = pad.buttons & ~before;
+        if (!pads_primed || pressed == 0 || !allowed || pad.params.empty()) {
+            continue;
+        }
+        bool used = false;
+        for (const auto& player : players) {
+            const Common::ParamPackage a(player.buttons[Settings::NativeButton::A]);
+            const std::string engine = a.Get("engine", "");
+            if (player.connected && (engine == "sdl" || engine == "joycon") &&
+                a.Get("guid", "") == pad.guid && a.Get("port", 0) == pad.port) {
+                used = true;
+                break;
+            }
+        }
+        if (!used) {
+            Join(pad.params);
+            break; // The rest are looked at next time, against the new player list.
+        }
+    }
+    pads_primed = true;
 }
 
 void ControllersPage::RunAction(int index) {
@@ -369,7 +657,11 @@ void ControllersPage::RunAction(int index) {
     case Action::Settings:
         emit InputSettingsRequested();
         break;
+    case Action::Find:
+        ToggleFind();
+        break;
     case Action::Done:
+        StopFind();
         emit Closed();
         break;
     case Action::Count:
@@ -391,6 +683,13 @@ void ControllersPage::keyPressEvent(QKeyEvent* event) {
     focus_player = -1;
     const int count = static_cast<int>(Action::Count);
     const int before = selected * 8 + action;
+    const bool activate = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter ||
+                          event->key() == Qt::Key_Space;
+    if (activate && clock.elapsed() < quiet_until) {
+        // The button that just joined a controller.
+        event->accept();
+        return;
+    }
     switch (event->key()) {
     case Qt::Key_Left:
         if (action >= 0) {
@@ -434,6 +733,11 @@ void ControllersPage::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Space:
         if (action >= 0) {
             RunAction(action);
+        } else if (event->spontaneous() && picked < 0 &&
+                   !Settings::values.players.GetValue()[static_cast<std::size_t>(selected)]
+                        .connected) {
+            // Enter on the keyboard itself connects a free player as the keyboard.
+            ConnectKeyboard(selected);
         } else {
             Pick(selected);
         }
@@ -443,6 +747,7 @@ void ControllersPage::keyPressEvent(QKeyEvent* event) {
         if (picked >= 0) {
             picked = -1;
         } else {
+            StopFind();
             emit Closed();
         }
         break;
@@ -457,44 +762,65 @@ void ControllersPage::keyPressEvent(QKeyEvent* event) {
     event->accept();
 }
 
+void ControllersPage::leaveEvent(QEvent* event) {
+    QWidget::leaveEvent(event);
+    hover_card = -1;
+    hover_action = -1;
+    update();
+}
+
 void ControllersPage::mouseMoveEvent(QMouseEvent* event) {
+    // Hovering only lights a card or button up; clicking (or the buttons) selects it.
     focus_player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
     const QPoint pos = event->position().toPoint();
-    const int before = selected * 8 + action;
-    if (const int card = CardAt(pos); card >= 0) {
-        selected = card;
-        action = -1;
-    } else if (const int a = ActionAt(pos); a >= 0) {
-        action = a;
+    const int card = CardAt(pos);
+    const int a = card >= 0 ? -1 : ActionAt(pos);
+    if (card != hover_card || a != hover_action) {
+        if (card >= 0 || a >= 0) {
+            Sounds::Hover();
+        }
+        hover_card = card;
+        hover_action = a;
+        update();
     }
-    if (selected * 8 + action != before) {
-        Sounds::Hover();
-    }
-    setCursor(CardAt(pos) >= 0 || ActionAt(pos) >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
-    update();
+    setCursor(card >= 0 || a >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
 }
 
 void ControllersPage::mousePressEvent(QMouseEvent* event) {
     const QPoint pos = event->position().toPoint();
     if (event->button() == Qt::RightButton) {
+        StopFind();
         emit Closed();
         return;
     }
     if (event->button() != Qt::LeftButton) {
         return;
     }
+    focus_player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
     if (const int card = CardAt(pos); card >= 0) {
-        selected = card;
-        Pick(card);
+        // The first click selects a card; a click on the selected card picks it to swap, and
+        // with one picked, a click on another swaps them.
+        if (picked >= 0 || (card == selected && action < 0)) {
+            selected = card;
+            action = -1;
+            Pick(card);
+        } else {
+            selected = card;
+            action = -1;
+            Sounds::Click();
+            update();
+        }
     } else if (const int a = ActionAt(pos); a >= 0) {
+        action = a;
         RunAction(a);
+        update();
     }
 }
 
 void ControllersPage::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    Theme::PaintBackdrop(p, rect());
+    Art::PaintBackdrop(p, rect());
 
     p.setPen(Theme::Ink());
     p.setFont(Spotlight::Font(28, 750));
@@ -504,8 +830,9 @@ void ControllersPage::paintEvent(QPaintEvent*) {
     const QString hint = !editable ? tr("Close the game to rearrange players.")
                          : picked >= 0
                              ? tr("Now pick the player to swap with Player %1.").arg(picked + 1)
-                             : tr("Pick a player, then another, to swap them. L and R move the "
-                                  "selected player.");
+                             : tr("Press a button on a controller to join. Click a player to "
+                                  "select it, click it again to swap; Enter on a free player "
+                                  "connects the keyboard.");
     p.drawText(QRectF(0, 68, width(), 24), Qt::AlignCenter, hint);
 
     const auto& players = Settings::values.players.GetValue();
@@ -517,6 +844,8 @@ void ControllersPage::paintEvent(QPaintEvent*) {
         const QColor color = Theme::PlayerColor(i);
         const bool focus = action < 0 && i == selected;
         const bool is_picked = i == picked;
+        const bool hovered = !focus && i == hover_card;
+        const bool searching = i == finding_player;
         QRectF r = CardRect(i);
         if (focus) {
             r.adjust(-4, -4, 4, 4);
@@ -531,8 +860,25 @@ void ControllersPage::paintEvent(QPaintEvent*) {
             edge = Theme::Ink();
         } else if (focus) {
             edge = focus_color;
+        } else if (hovered) {
+            // Under the pointer: lit, but not selected until clicked.
+            edge = focus_color;
+            edge.setAlpha(140);
         }
-        Theme::PaintGlass(p, r, 20, fill, edge, focus || is_picked ? 4.0 : active ? 2.5 : 1.2);
+        Theme::PaintGlass(p, r, 20, fill, edge,
+                          focus || is_picked ? 4.0 : hovered ? 2.5 : active ? 2.5 : 1.2);
+        if (searching) {
+            // The controller being searched for: a pulsing ring while it rumbles.
+            const qreal pulse = 0.5 + 0.5 * std::sin(clock.elapsed() / 160.0);
+            QColor ring = color;
+            ring.setAlpha(static_cast<int>(90 + 140 * pulse));
+            p.save();
+            p.setPen(QPen(ring, 3));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(r.adjusted(-8, -8, 8, 8), 26, 26);
+            p.restore();
+            update(r.adjusted(-12, -12, 12, 12).toAlignedRect());
+        }
 
         p.setPen(active ? color : Theme::InkSoft());
         p.setFont(Spotlight::Font(18, 800));
@@ -571,9 +917,18 @@ void ControllersPage::paintEvent(QPaintEvent*) {
     for (int i = 0; i < static_cast<int>(Action::Count); ++i) {
         const QRectF r = ActionRect(i);
         const bool focus = i == action;
-        const bool enabled = editable || static_cast<Action>(i) != Action::Connection;
-        Theme::PaintGlass(p, r, r.height() / 2, Theme::Glass(),
-                          focus ? focus_color : Theme::GlassEdge(), focus ? 4.0 : 1.5);
+        const bool hovered = !focus && i == hover_action;
+        const bool can_find = !finding.empty() ||
+                              (selected_player.connected && !DeviceOf(selected).empty());
+        const bool enabled = (editable || static_cast<Action>(i) != Action::Connection) &&
+                             (static_cast<Action>(i) != Action::Find || can_find);
+        QColor edge = focus ? focus_color : Theme::GlassEdge();
+        if (hovered) {
+            edge = focus_color;
+            edge.setAlpha(140);
+        }
+        Theme::PaintGlass(p, r, r.height() / 2, Theme::Glass(), edge,
+                          focus ? 4.0 : hovered ? 2.5 : 1.5);
         QString label;
         switch (static_cast<Action>(i)) {
         case Action::Connection:
@@ -582,6 +937,9 @@ void ControllersPage::paintEvent(QPaintEvent*) {
             break;
         case Action::Settings:
             label = tr("Button mapping");
+            break;
+        case Action::Find:
+            label = finding.empty() ? tr("Find") : tr("Stop searching");
             break;
         case Action::Done:
             label = tr("Done");

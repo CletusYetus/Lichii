@@ -27,6 +27,7 @@ public:
     struct Pad {
         std::string guid;
         int port = 0;
+        std::string params; // The device as the input subsystem lists it, serialized.
         bool has_gyro = false;
         float yaw = 0;   // Turns per second, positive turning left.
         float pitch = 0; // Turns per second, positive tilting the front up.

@@ -107,6 +107,7 @@ void PadReader::Refresh() {
         Device* state = device.get();
         state->pad.guid = params.Get("guid", "");
         state->pad.port = params.Get("port", 0);
+        state->pad.params = params.Serialize();
 
         // The menu follows the buttons set in Settings > Controls for this controller, and the
         // driver's own layout for one that no player uses.

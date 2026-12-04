@@ -27,6 +27,7 @@
 #include <QWheelEvent>
 
 #include "frontend_common/play_time_manager.h"
+#include "lichii/channel/channel_art.h"
 #include "lichii/channel/channel_theme.h"
 #include "lichii/channel/controllers_page.h"
 #include "lichii/channel/dialog_keys.h"
@@ -114,8 +115,13 @@ void PaintTileArt(QPainter& p, const QRectF& rect, const Tile& tile, qreal radiu
     clip.addRoundedRect(rect, radius, radius);
     p.setClipPath(clip, Qt::IntersectClip);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
+    const QImage moving = override_frame.isNull() ? Art::Player::Instance().Icon(tile.program_id)
+                                                  : QImage{};
     if (!override_frame.isNull()) {
         PaintCover(p, rect, override_frame);
+    } else if (!moving.isNull()) {
+        // A moving icon (GIF) picked in Settings > Artwork.
+        PaintCover(p, rect, moving);
     } else if (tile.has_icon && !tile.icon.isNull()) {
         // The icon fills the whole tile, trimmed at the edges to the tile's shape.
         PaintCover(p, rect, tile.icon);
@@ -134,7 +140,10 @@ void PaintBannerArt(QPainter& p, const QRectF& rect, const Tile& tile, const QIm
     p.save();
     p.setClipRect(rect, Qt::IntersectClip);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
-    const QImage art = Spotlight::HeroArt::Instance().Image(tile.program_id);
+    QImage art = Art::Player::Instance().Banner(tile.program_id);
+    if (art.isNull()) {
+        art = Spotlight::HeroArt::Instance().Image(tile.program_id);
+    }
     if (!frame.isNull()) {
         PaintCover(p, rect, frame);
     } else if (!art.isNull()) {
@@ -348,6 +357,8 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
     connect(model, &QAbstractItemModel::modelReset, this, &Home::ScheduleRebuild);
     connect(model, &QAbstractItemModel::dataChanged, this, &Home::ScheduleRebuild);
     connect(&Spotlight::HeroArt::Instance(), &Spotlight::HeroArt::Ready, this,
+            qOverload<>(&QWidget::update));
+    connect(&Art::Player::Instance(), &Art::Player::FrameChanged, this,
             qOverload<>(&QWidget::update));
 
     clock_timer.setInterval(15000);
@@ -762,7 +773,7 @@ void Home::ShowControllers() {
     if (controllers) {
         return;
     }
-    controllers = new ControllersPage(hid_core, this);
+    controllers = new ControllersPage(hid_core, input_subsystem, this);
     controllers->SetEditable(controllers_editable);
     controllers->setGeometry(rect());
     connect(controllers, &ControllersPage::Changed, this, &Home::ControllersChanged);
@@ -1089,8 +1100,14 @@ void Home::resizeEvent(QResizeEvent* event) {
     UpdateWindowChrome();
 }
 
+void Home::hideEvent(QHideEvent* event) {
+    QWidget::hideEvent(event);
+    Art::Player::Instance().SetActive(false);
+}
+
 void Home::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
+    Art::Player::Instance().SetActive(true);
     // The order follows the last played games, which change while the home is hidden.
     ScheduleRebuild();
     UpdateWindowChrome();
@@ -1099,75 +1116,68 @@ void Home::showEvent(QShowEvent* event) {
     }
 }
 
-void Home::ScheduleEffect(TileEffect& effect, qint64 now) {
-    auto* random = QRandomGenerator::global();
-    // About every thirty seconds on an average tile, sooner on lively ones, never on a beat.
-    const double spread = 0.6 + random->bounded(0.9);
-    effect.next = now + static_cast<qint64>(30000.0 * spread / effect.liveliness);
-}
-
-void Home::TickEffect(const QString& key, bool still, qint64 now, bool& any_active) {
+void Home::StartEffect(const QString& key, qint64 now) {
     auto* random = QRandomGenerator::global();
     const bool empty = key.startsWith(QLatin1Char('#'));
-    auto it = effects.find(key);
-    if (it == effects.end()) {
-        TileEffect effect;
-        // A steady character per set: some stay calm, a few are restless.
-        effect.liveliness = 0.5 + (qHash(key) % 1000) / 1000.0 * 1.1;
-        effect.next = now + 3000 + random->bounded(33000);
-        it = effects.insert(key, effect);
+    const int roll = random->bounded(100);
+    TileEffect effect;
+    if (empty) {
+        // An empty set crackles with static or switches off and on.
+        effect.kind = roll < 55 ? TileEffect::Kind::Static
+                      : roll < 85 ? TileEffect::Kind::PowerCycle
+                                  : TileEffect::Kind::Roll;
+    } else {
+        effect.kind = roll < 30   ? TileEffect::Kind::Wobble
+                      : roll < 48 ? TileEffect::Kind::Static
+                      : roll < 62 ? TileEffect::Kind::Roll
+                      : roll < 82 ? TileEffect::Kind::PowerCycle
+                                  : TileEffect::Kind::Glitch;
     }
-    TileEffect& effect = *it;
-    if (effect.kind != TileEffect::Kind::None && now >= effect.start + effect.duration) {
-        effect.kind = TileEffect::Kind::None;
-        ScheduleEffect(effect, now);
-    }
-    if (effect.kind == TileEffect::Kind::None && now >= effect.next) {
-        if (still) {
-            ScheduleEffect(effect, now);
-        } else if (now < effects_busy_until) {
-            // Only one set acts up at a time: this one waits its turn.
-            effect.next = effects_busy_until + 1500 + random->bounded(6000);
-        } else {
-            const int roll = random->bounded(100);
-            if (empty) {
-                // An empty set crackles with static or switches off and on.
-                effect.kind = roll < 55 ? TileEffect::Kind::Static
-                              : roll < 85 ? TileEffect::Kind::PowerCycle
-                                          : TileEffect::Kind::Roll;
-            } else {
-                // Calm tiles mostly shiver; restless ones also glitch, roll or switch off.
-                const int calm = static_cast<int>(62 - effect.liveliness * 28);
-                effect.kind = roll < calm        ? TileEffect::Kind::Wobble
-                              : roll < calm + 14 ? TileEffect::Kind::Static
-                              : roll < calm + 22 ? TileEffect::Kind::Roll
-                              : roll < calm + 32 ? TileEffect::Kind::PowerCycle
-                                                 : TileEffect::Kind::Glitch;
-            }
-            effect.start = now;
-            effect.duration = effect.kind == TileEffect::Kind::PowerCycle
-                                  ? 1000 + random->bounded(500)
-                                  : 300 + random->bounded(300);
-            effects_busy_until = effect.start + effect.duration + 1200;
-        }
-    }
-    any_active = any_active || effect.kind != TileEffect::Kind::None;
+    effect.start = now;
+    effect.duration = effect.kind == TileEffect::Kind::PowerCycle ? 1000 + random->bounded(500)
+                                                                  : 300 + random->bounded(300);
+    effects.insert(key, effect);
 }
 
 void Home::TickEffects() {
+    constexpr qint64 EffectEvery = 22000;
     const qint64 now = effect_clock.elapsed();
     bool any_active = false;
-    if (isVisible() && !HasOverlay() && slide.state() != QAbstractAnimation::Running) {
-        const int page_size = Grid::PageSize(Shape());
-        const int first = page * page_size;
-        for (int slot = 0; slot < page_size; ++slot) {
-            const int index = first + slot;
-            if (index < tiles.size()) {
-                // The focused tile stays still so its art is easy to see.
-                TickEffect(tiles[index].path, zone == Zone::Grid && index == selected, now,
-                           any_active);
-            } else {
-                TickEffect(QStringLiteral("#slot%1").arg(slot), false, now, any_active);
+    for (auto it = effects.begin(); it != effects.end();) {
+        if (now >= it->start + it->duration) {
+            it = effects.erase(it);
+        } else {
+            any_active = true;
+            ++it;
+        }
+    }
+    if (next_effect_at < 0) {
+        next_effect_at = now + EffectEvery;
+    }
+    if (now >= next_effect_at) {
+        next_effect_at = now + EffectEvery;
+        if (!any_active && isVisible() && !HasOverlay() &&
+            slide.state() != QAbstractAnimation::Running) {
+            // One set on the page, picked at random; the focused tile stays still so its art is
+            // easy to see.
+            const int page_size = Grid::PageSize(Shape());
+            const int first = page * page_size;
+            QStringList keys;
+            for (int slot = 0; slot < page_size; ++slot) {
+                const int index = first + slot;
+                if (index < tiles.size()) {
+                    if (!(zone == Zone::Grid && index == selected)) {
+                        keys.push_back(tiles[index].path);
+                    }
+                } else {
+                    keys.push_back(QStringLiteral("#slot%1").arg(slot));
+                }
+            }
+            if (!keys.isEmpty()) {
+                StartEffect(keys[QRandomGenerator::global()->bounded(
+                                static_cast<int>(keys.size()))],
+                            now);
+                any_active = true;
             }
         }
     }
@@ -1185,7 +1195,7 @@ void Home::TickEffects() {
 void Home::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    Theme::PaintBackdrop(p, rect());
+    Art::PaintBackdrop(p, rect());
 
     const auto shape = Shape();
     const int page_size = Grid::PageSize(shape);
@@ -1574,7 +1584,7 @@ void Banner::paintEvent(QPaintEvent*) {
         focus_player >= 0 ? Theme::PlayerColor(focus_player) : Theme::Focus();
 
     // The room: the Channel backdrop, a little darker, so the set stands out.
-    Theme::PaintBackdrop(p, rect());
+    Art::PaintBackdrop(p, rect());
     p.fillRect(rect(), Theme::Light() ? QColor(0x1a, 0x2a, 0x40, static_cast<int>(18 * t))
                                       : QColor(0, 0, 0, static_cast<int>(70 * t)));
 

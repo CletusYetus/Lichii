@@ -3,25 +3,45 @@
 
 #pragma once
 
+#include <map>
+#include <memory>
+#include <string>
+
+#include <QElapsedTimer>
+#include <QTimer>
 #include <QWidget>
+
+#include "common/common_types.h"
 
 class ControllerNavigation;
 
+namespace Common::Input {
+class OutputDevice;
+}
 namespace Core::HID {
 class HIDCore;
+}
+namespace InputCommon {
+class InputSubsystem;
 }
 
 namespace Channel {
 
+class PadReader;
+
 // The Controllers page of the Channel home: eight player cards in two rows, each in its player's
-// colour. A card can be disconnected or connected, and two players swap places by picking one card
-// and then the other (or with L and R on the picked card). Changes go straight to the player
-// settings and the emulated controllers, the same store the input settings use.
+// colour. A controller that presses a button here joins as the next player (taking over player 1
+// from the keyboard), Enter on the keyboard connects a selected free player as the keyboard, a
+// card can be disconnected or connected, and two players swap places by picking one card and then
+// the other (or with L and R on the picked card). Changes go straight to the player settings and
+// the emulated controllers, the same store the input settings use.
 class ControllersPage final : public QWidget {
     Q_OBJECT
 
 public:
-    ControllersPage(Core::HID::HIDCore& hid_core, QWidget* parent);
+    ControllersPage(Core::HID::HIDCore& hid_core, InputCommon::InputSubsystem* input,
+                    QWidget* parent);
+    ~ControllersPage() override;
 
     // Players can't be rearranged while a game runs or is suspended.
     void SetEditable(bool editable);
@@ -34,12 +54,19 @@ signals:
 protected:
     bool event(QEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    void leaveEvent(QEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
 
 private:
-    enum class Action { Connection, Settings, Done, Count };
+    enum class Action { Connection, Settings, Find, Done, Count };
+
+    struct Rumble {
+        std::unique_ptr<Common::Input::OutputDevice> device;
+        qint64 until = 0;  // -1 keeps going until stopped.
+        qint64 resend = 0; // Pads stop by themselves after a while, so it is sent again.
+    };
 
     QRectF CardRect(int player) const;
     QRectF ActionRect(int action) const;
@@ -50,11 +77,36 @@ private:
     void ToggleConnection(int player);
     void RunAction(int action);
     void Apply(std::initializer_list<int> players);
+    // Controllers pressing a button join; rumbles are kept going or stopped.
+    void PollPads();
+    void Join(const std::string& device_params);
+    void ConnectKeyboard(int player);
+    // Rumbles the controller of the device described (engine, guid and port) for duration ms, or
+    // until StopRumble when duration is negative.
+    void StartRumble(const std::string& device_params, qint64 duration);
+    void StopRumble(const std::string& device_params);
+    void ToggleFind();
+    void StopFind();
+    // The engine, guid and port of the controller a player uses; empty for the keyboard.
+    static std::string DeviceOf(int player);
 
     Core::HID::HIDCore& hid_core;
+    InputCommon::InputSubsystem* input;
+    std::unique_ptr<PadReader> pads;
+    QTimer pad_timer;
+    QElapsedTimer clock;
+    int pad_refresh_ticks = 0;
+    bool pads_primed = false;
+    std::map<std::string, u64> pad_buttons; // Last buttons of each pad, by device.
+    std::map<std::string, Rumble> rumbles;
+    std::string finding;         // Device being searched for; empty when not searching.
+    int finding_player = -1;
+    qint64 quiet_until = 0;      // A press that joined a pad doesn't also press the focus.
     int selected = 0;      // Card with the focus.
     int action = -1;       // >= 0 while focus is on the buttons below.
     int picked = -1;       // Card waiting for a second pick to swap with.
+    int hover_card = -1;   // Under the mouse or pointer; only highlighted, not selected.
+    int hover_action = -1;
     int focus_player = -1; // Pointer that moved the focus last, for the highlight colour.
     bool editable = true;
 };

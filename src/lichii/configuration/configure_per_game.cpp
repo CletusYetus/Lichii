@@ -85,6 +85,7 @@
 #include "lichii/configuration/configure_system.h"
 #include "lichii/configuration/iidb_artwork_dialog.h"
 #include "lichii/configuration/iidb_key_dialog.h"
+#include "lichii/channel/channel_art.h"
 #include "lichii/game/artwork_image.h"
 #include "lichii/mod_store/mod_store_install.h"
 #include "lichii/nup_dialogs.h"
@@ -1455,20 +1456,25 @@ void ConfigurePerGame::BuildArtworkPage(int category) {
     connect(choose_banner, &QAbstractButton::clicked, this, [this] {
         const QString selected = QtCommon::Frontend::GetOpenFileName(
             tr("Select Banner"), QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
-            tr("Images (*.png *.jpg *.jpeg *.bmp *.webp);;All Files (*)"));
+            Channel::Art::Filter());
         if (selected.isEmpty()) {
             return;
         }
-        const QImage image = QFileInfo(selected).size() <= 32LL * 1024 * 1024 ? QImage(selected)
-                                                                               : QImage{};
-        if (image.isNull() || !Spotlight::HeroArt::Instance().SetCustom(title_id, image)) {
+        const bool moving = Channel::Art::IsAnimated(selected);
+        const QImage image = Channel::Art::Load(selected, {3840, 3840});
+        if (image.isNull() || !Spotlight::HeroArt::Instance().SetCustom(title_id, image) ||
+            (moving && !Channel::Art::SetAnimated(title_id, Channel::Art::Slot::Banner, selected))) {
             QMessageBox::warning(this, tr("Invalid Image"),
-                                 tr("Select a PNG, JPEG, BMP or WebP image up to 32 MiB."));
+                                 tr("Select a PNG, JPEG, BMP, WebP or GIF image."));
             return;
+        }
+        if (!moving) {
+            Channel::Art::ClearAnimated(title_id, Channel::Art::Slot::Banner);
         }
         UpdateBannerPreview();
     });
     connect(remove_banner, &QAbstractButton::clicked, this, [this] {
+        Channel::Art::ClearAnimated(title_id, Channel::Art::Slot::Banner);
         Spotlight::HeroArt::Instance().ClearCustom(title_id);
         UpdateBannerPreview();
     });
@@ -2189,6 +2195,7 @@ void ConfigurePerGame::StageCustomIcon(QImage icon) {
         return;
     }
     pending_custom_icon = std::move(icon);
+    pending_moving_icon.clear();
     remove_custom_icon = false;
     UpdateIconPreview(QPixmap::fromImage(pending_custom_icon));
     UpdateRemoveIconButton();
@@ -2219,18 +2226,21 @@ void ConfigurePerGame::OnUploadNupIcon() {
             : QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
     const QString selected = QtCommon::Frontend::GetOpenFileName(
         tr("Select Game Icon"), default_dir,
-        tr("Images (*.png *.jpg *.jpeg *.bmp *.webp);;All Files (*)"));
+        Channel::Art::Filter());
     if (selected.isEmpty()) {
         return;
     }
-    QImage img = ReadIconFile(selected);
+    // Any size works; a GIF also moves on the Channel tiles.
+    QImage img = Channel::Art::Load(selected, {4096, 4096});
     if (img.isNull()) {
         QMessageBox::warning(this, tr("Invalid Image"),
-                             tr("Select a PNG, JPEG, BMP or WebP image up to 8 MiB, "
-                                "8192 pixels per side and 16 megapixels."));
+                             tr("Select a PNG, JPEG, BMP, WebP or GIF image."));
         return;
     }
     StageCustomIcon(ArtworkImage::SquareIcon(img));
+    if (Channel::Art::IsAnimated(selected)) {
+        pending_moving_icon = selected;
+    }
 }
 
 void ConfigurePerGame::OnRemoveCustomIcon() {
@@ -2239,6 +2249,7 @@ void ConfigurePerGame::OnRemoveCustomIcon() {
     }
     // Drops a picked image that is not saved yet, and the saved artwork when Game Settings closes.
     pending_custom_icon = {};
+    pending_moving_icon.clear();
     remove_custom_icon = has_custom_icon;
     UpdateIconPreview(file_icon);
     UpdateRemoveIconButton();
@@ -2474,6 +2485,7 @@ void ConfigurePerGame::OnDetectNupIcon() {
 
 bool ConfigurePerGame::SaveCustomMetadata(bool show_error) {
     if (remove_custom_icon) {
+        Channel::Art::ClearAnimated(title_id, Channel::Art::Slot::Icon);
         if (!QtCommon::Game::RemoveCustomArtwork(title_id)) {
             if (show_error) {
                 ShowArtworkProblem(tr("The artwork could not be removed. Game Settings remains "
@@ -2487,6 +2499,15 @@ bool ConfigurePerGame::SaveCustomMetadata(bool show_error) {
         UpdateRemoveIconButton();
         UISettings::values.is_game_list_reload_pending.exchange(true);
         emit CustomArtworkChanged(title_id);
+    }
+    if (!pending_custom_icon.isNull()) {
+        // The moving copy of the icon, used only by the Channel tiles.
+        if (pending_moving_icon.isEmpty()) {
+            Channel::Art::ClearAnimated(title_id, Channel::Art::Slot::Icon);
+        } else {
+            Channel::Art::SetAnimated(title_id, Channel::Art::Slot::Icon, pending_moving_icon);
+            pending_moving_icon.clear();
+        }
     }
     if (!pending_custom_icon.isNull() && icon_in_file) {
         // Written into the NUP or NX file once this dialog has released it. The local artwork,

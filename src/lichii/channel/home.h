@@ -27,6 +27,9 @@ class QMenu;
 namespace Core::HID {
 class HIDCore;
 }
+namespace InputCommon {
+class InputSubsystem;
+}
 namespace PlayTime {
 class PlayTimeManager;
 }
@@ -49,14 +52,13 @@ struct Tile {
     bool has_icon = false;
 };
 
-// A rare, short TV-style effect on one tile. Every tile keeps its own schedule so they never sync.
+// A short TV-style effect on one tile. Every 22 seconds one tile on the page, picked at random,
+// acts up.
 struct TileEffect {
     enum class Kind { None, Wobble, Glitch, Static, Roll, PowerCycle };
     Kind kind = Kind::None;
     qint64 start = 0;
     qint64 duration = 0;
-    qint64 next = 0;       // When the next effect starts.
-    double liveliness = 1; // Some tiles move more often than others.
 };
 
 // The Channel home screen: a header with the Lichii name and a Discord button, a paged grid of
@@ -71,6 +73,10 @@ public:
 
     // Controller buttons drive the page only while this returns true (no game in front).
     void SetInputAllowed(std::function<bool()> allowed);
+    // Lets the Controllers page read controllers that press a button to join, and rumble them.
+    void SetInputSubsystem(InputCommon::InputSubsystem* input) {
+        input_subsystem = input;
+    }
 
     // The game being played or suspended: always the first tile.
     void SetCurrentGame(const QString& path);
@@ -115,6 +121,7 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
 
 private:
     void Rebuild();
@@ -144,11 +151,11 @@ private:
     void UpdateWindowChrome();
     // A narrow window: the bar drops the clock and shares its width between the buttons.
     bool Compact() const;
-    void TickEffect(const QString& key, bool still, qint64 now, bool& any_active);
+    // Starts an effect on the tile (game path) or empty set ("#slotN") with this key.
+    void StartEffect(const QString& key, qint64 now);
     // What has the focus, as one number; a change plays the hover sound.
     qint64 FocusKey() const;
     void NoteFocus();
-    void ScheduleEffect(TileEffect& effect, qint64 now);
 
     GameList* games;
     const PlayTime::PlayTimeManager& playtime;
@@ -172,6 +179,7 @@ private:
     QPointer<ControllersPage> controllers;
     QPointer<MultiplayerPanel> multiplayer;
     Core::HID::HIDCore& hid_core;
+    InputCommon::InputSubsystem* input_subsystem = nullptr;
     bool controllers_editable = true;
 
     // TV effects, keyed by game path so a tile keeps its rhythm across pages and reorders.
@@ -179,7 +187,7 @@ private:
     QTimer effect_timer;
     QElapsedTimer effect_clock;
     bool was_animating = false;
-    qint64 effects_busy_until = 0; // No other set starts an effect before this.
+    qint64 next_effect_at = -1; // When the next random tile acts up.
     qint64 last_focus_key = -1;
     Spotlight::WindowDragBar* drag_bar = nullptr;
     Spotlight::WindowDragBar* controls_bar = nullptr;

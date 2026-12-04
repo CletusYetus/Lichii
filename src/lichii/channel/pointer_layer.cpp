@@ -218,6 +218,11 @@ void PointerLayer::Poll() {
     const bool in_dialog = enabled && !shown && ModalOver(window()) != nullptr;
     const float w = static_cast<float>(width());
     const float h = static_cast<float>(height());
+    // On the Controllers page a controller no player uses joins when it presses a button, so its
+    // presses don't also move or press anything.
+    const QWidget* focus_widget = QApplication::focusWidget();
+    const bool joining = focus_widget != nullptr &&
+                         focus_widget->property("channelJoining").toBool();
     bool any_visible = false;
     bool repaint = false;
 
@@ -306,8 +311,12 @@ void PointerLayer::Poll() {
         }
 
         const u64 buttons = in.buttons;
-        const u64 pressed = prime ? 0 : (buttons & ~player.buttons);
+        u64 pressed = prime ? 0 : (buttons & ~player.buttons);
         player.buttons = buttons;
+        if (joining && in.direct) {
+            player.nav_key = 0;
+            continue;
+        }
 
         // A directly read pad moves the menu focus with the d-pad and left stick, as player 1's
         // mapped controller does through the controller navigation.
