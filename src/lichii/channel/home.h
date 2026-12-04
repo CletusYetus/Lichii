@@ -196,6 +196,7 @@ private:
     bool was_animating = false;
     qint64 next_effect_at = -1; // When the next random tile acts up.
     QElapsedTimer quiet;
+    QElapsedTimer overlay_closed; // Since the Controllers or Multiplayer page last closed.
     QTimer pad_watch;
     std::vector<std::string> pad_keys;
     bool player_one_checked = false;

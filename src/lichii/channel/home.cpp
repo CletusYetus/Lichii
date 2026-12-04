@@ -810,6 +810,7 @@ void Home::ShowControllers() {
         controllers->deleteLater();
         controllers = nullptr;
         Quiet();
+        overlay_closed.start();
         if (banner) {
             banner->setFocus(Qt::OtherFocusReason);
         } else {
@@ -832,6 +833,7 @@ void Home::ShowMultiplayer(QMenu* menu) {
         multiplayer->deleteLater();
         multiplayer = nullptr;
         Quiet();
+        overlay_closed.start();
         setFocus(Qt::OtherFocusReason);
         update();
     });
@@ -868,6 +870,10 @@ void Home::OpenBanner(int index) {
     const QString path = tile.path;
     const u64 id = tile.program_id;
     connect(banner, &Banner::PlayRequested, this, [this, path, id] {
+        if (overlay_closed.isValid() && overlay_closed.elapsed() < 1200) {
+            // A press left over from the Controllers or Multiplayer page never starts a game.
+            return;
+        }
         CloseBanner();
         emit LaunchRequested(path, id);
     });

@@ -410,9 +410,24 @@ void ControllersPage::ToggleConnection(int player) {
             StopFind();
         }
     } else {
-        players[static_cast<std::size_t>(player)].connected = true;
-        if (const std::string device = DeviceOf(player); !device.empty()) {
+        // Connect brings back the player's own controller when it is plugged in; otherwise the
+        // player becomes the keyboard, so Connect always gives the game something to read.
+        const std::string device = DeviceOf(player);
+        bool plugged_in = false;
+        if (!device.empty()) {
+            const Common::ParamPackage wanted(device);
+            for (const auto& pad : pads->Snapshot()) {
+                if (pad.guid == wanted.Get("guid", "") && pad.port == wanted.Get("port", 0)) {
+                    plugged_in = true;
+                    break;
+                }
+            }
+        }
+        if (plugged_in) {
+            players[static_cast<std::size_t>(player)].connected = true;
             StartRumble(device, JoinRumbleMs);
+        } else {
+            MapKeyboard(player);
         }
     }
     Apply({player});
@@ -764,6 +779,31 @@ void ControllersPage::keyPressEvent(QKeyEvent* event) {
         }
         break;
     default:
+        // Typing on the keyboard joins it like a controller press: as the selected player when
+        // that one is free, else as the first free player when no one uses the keyboard yet.
+        if (event->spontaneous() && editable && !event->text().trimmed().isEmpty() &&
+            !event->isAutoRepeat()) {
+            const auto& players = Settings::values.players.GetValue();
+            int slot = -1;
+            if (action < 0 && !players[static_cast<std::size_t>(selected)].connected) {
+                slot = selected;
+            } else if (std::none_of(players.begin(), players.begin() + Players::MaxPlayers,
+                                    [](const auto& p) { return p.connected && IsKeyboard(p); })) {
+                for (int i = 0; i < Players::MaxPlayers; ++i) {
+                    if (!players[static_cast<std::size_t>(i)].connected) {
+                        slot = i;
+                        break;
+                    }
+                }
+            }
+            if (slot >= 0) {
+                selected = slot;
+                action = -1;
+                ConnectKeyboard(slot);
+                event->accept();
+                return;
+            }
+        }
         QWidget::keyPressEvent(event);
         return;
     }
