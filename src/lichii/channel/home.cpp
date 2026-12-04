@@ -1164,6 +1164,21 @@ void Home::SetControllersEditable(bool editable) {
     }
 }
 
+void Home::SetGameInFront(bool in_front) {
+    if (game_in_front == in_front) {
+        return;
+    }
+    game_in_front = in_front;
+    // With the game in its own window the home stays visible behind it: no music over the game.
+    Music::SetHome(isVisible() && !game_in_front);
+    if (game_in_front) {
+        music_timer.stop();
+        Music::SetGame(0);
+    } else if (isVisible()) {
+        music_timer.start();
+    }
+}
+
 void Home::ShowUsers() {
     if (users) {
         return;
@@ -2077,7 +2092,7 @@ void Home::hideEvent(QHideEvent* event) {
 }
 
 void Home::PlayChosenMusic() {
-    if (!isVisible()) {
+    if (!isVisible() || game_in_front) {
         return;
     }
     if (banner) {
@@ -2088,9 +2103,10 @@ void Home::PlayChosenMusic() {
 }
 
 void Home::CheckPlayerOne(bool startup) {
-    if (input_subsystem == nullptr || !isVisible() || controllers ||
+    if (input_subsystem == nullptr || !isVisible() || controllers || !controllers_editable ||
         (input_allowed && !input_allowed())) {
-        // Never while a game is in front; the Controllers page lets controllers join itself.
+        // Never while a game is open (in front or suspended), as on the Controllers page; that
+        // page lets controllers join itself.
         return;
     }
     std::vector<Common::ParamPackage> pads;
@@ -2173,8 +2189,10 @@ void Home::showEvent(QShowEvent* event) {
         setFocus(Qt::OtherFocusReason);
     }
     StartIntro();
-    Music::SetHome(true);
-    music_timer.start();
+    Music::SetHome(!game_in_front);
+    if (!game_in_front) {
+        music_timer.start();
+    }
 }
 
 void Home::StartEffect(const QString& key, qint64 now) {

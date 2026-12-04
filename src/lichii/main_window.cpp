@@ -133,6 +133,7 @@
 #include <QEventLoop>
 #include <QFileDialog>
 #include <QDateTime>
+#include <QScopeGuard>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QGuiApplication>
@@ -1980,7 +1981,8 @@ void MainWindow::InitializeHotkeys() {
         if (emulation_running && ui->action_Fullscreen->isChecked()) {
             ui->action_Fullscreen->setChecked(false);
             ToggleFullscreen();
-        } else if (!emulation_running && HomeLooksFullscreen()) {
+        } else if (!emulation_running && UISettings::values.alternate_home_screens.GetValue() &&
+                   HomeLooksFullscreen()) {
             SetHomeFullscreen(false);
         }
     });
@@ -4846,7 +4848,7 @@ void MainWindow::OnExit() {
 
 void MainWindow::OnSaveConfig() {
     QtCommon::system->ApplySettings();
-    config->SaveAllValues();
+    SaveConfigKeepingMute();
 }
 
 void MainWindow::ErrorDisplayDisplayError(QString error_code, QString error_text) {
@@ -4960,8 +4962,11 @@ void MainWindow::SetHomeFullscreen(bool fullscreen) {
 
 void MainWindow::ToggleFullscreen() {
     if (!emulation_running) {
-        // On the home screens F11 switches the main window itself in and out of fullscreen.
-        SetHomeFullscreen(!HomeLooksFullscreen());
+        // With the other home screens on, F11 switches the main window itself in and out of
+        // fullscreen on the home screens. Off, it does nothing there, as before.
+        if (UISettings::values.alternate_home_screens.GetValue()) {
+            SetHomeFullscreen(!HomeLooksFullscreen());
+        }
         return;
     }
     if (ui->action_Fullscreen->isChecked()) {
@@ -5274,18 +5279,22 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
                         &MainWindow::LaunchFromChannel);
                 connect(channel_home, &Channel::Home::ResumeRequested, this,
                         &MainWindow::ResumeSuspended);
-                connect(channel_home, &Channel::Home::CloseSuspendedRequested, this,
-                        &MainWindow::CloseChannelGame);
+                // The banner's Close game asks first, as Stop does: unsaved progress is lost.
+                connect(channel_home, &Channel::Home::CloseSuspendedRequested, this, [this] {
+                    if (ConfirmShutdownGame()) {
+                        CloseChannelGame();
+                    }
+                });
                 connect(channel_home, &Channel::Home::PerGameSettingsRequested, this,
                         &MainWindow::OnGameListOpenPerGameProperties);
                 connect(channel_home, &Channel::Home::SettingsRequested, this,
                         &MainWindow::OnConfigure);
                 connect(channel_home, &Channel::Home::ControllersChanged, this,
-                        [this] { config->SaveAllValues(); });
+                        &MainWindow::SaveConfigKeepingMute);
                 connect(channel_home, &Channel::Home::UsersChanged, this,
-                        [this] { config->SaveAllValues(); });
+                        &MainWindow::SaveConfigKeepingMute);
                 connect(channel_home, &Channel::Home::OrderChanged, this,
-                        [this] { config->SaveAllValues(); });
+                        &MainWindow::SaveConfigKeepingMute);
                 connect(channel_home, &Channel::Home::AddFolderRequested, this,
                         &MainWindow::OnGameListAddDirectory);
                 connect(channel_home, &Channel::Home::MultiplayerRequested, this,
@@ -5538,6 +5547,10 @@ void MainWindow::SetChannelGameState(int state) {
     using State = Channel::GameState::State;
     channel_game_state = state;
     const auto s = static_cast<State>(state);
+    if (channel_home) {
+        // A game in its own window can leave the home visible behind it.
+        channel_home->SetGameInFront(s == State::Running || s == State::Paused);
+    }
     // Lichii takes the logo button only in Channel, and only while a game is open.
     const bool take_guide =
         active_launcher_style == Settings::LauncherStyle::Channel && s != State::Stopped;
@@ -5754,7 +5767,7 @@ void MainWindow::CloseChannelGame() {
     if (!emulation_running || shutdown_game_in_progress || shutdown_dialog) {
         return;
     }
-    // Asked on the overlay or the banner already, so no second confirmation.
+    // Asked already (the pause menu's own step, or ConfirmShutdownGame for the banner).
     play_time_manager->Stop();
     if (OnShutdownBegin()) {
         OnShutdownBeginDialog(tr("Returning to the home screen"));
@@ -5765,6 +5778,16 @@ void MainWindow::CloseChannelGame() {
 
 void MainWindow::OpenChannelDiscord() {
     QDesktopServices::openUrl(QUrl(QStringLiteral("https://discord.gg/NzCM9rtzh9")));
+}
+
+void MainWindow::SaveConfigKeepingMute() {
+    // A suspended game is muted by Lichii, not by the player: the saved setting stays theirs.
+    const bool muted = Settings::values.audio_muted.GetValue();
+    if (game_suspended) {
+        Settings::values.audio_muted = audio_muted_before_suspend;
+    }
+    config->SaveAllValues();
+    Settings::values.audio_muted = muted;
 }
 
 void MainWindow::LaunchFromChannel(const QString& path, u64 program_id) {
@@ -5966,6 +5989,17 @@ QList<ConfigureDialog::ArtworkGame> ArtworkGames(const QStandardItemModel* model
 } // namespace
 
 void MainWindow::OnConfigure() {
+    // While a game is suspended Lichii mutes it: Settings shows, changes and saves the player's
+    // own Mute, and the game is muted again afterwards.
+    if (game_suspended) {
+        Settings::values.audio_muted = audio_muted_before_suspend;
+    }
+    const auto mute_suspended = qScopeGuard([this] {
+        if (game_suspended) {
+            audio_muted_before_suspend = Settings::values.audio_muted.GetValue();
+            Settings::values.audio_muted = true;
+        }
+    });
     const auto old_theme = UISettings::values.theme;
     const bool old_discord_presence = UISettings::values.enable_discord_presence.GetValue();
     const auto old_library = CaptureGameListScanSettings();

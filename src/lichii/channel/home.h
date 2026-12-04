@@ -112,6 +112,8 @@ public:
     void ShowUsers();
     // Whether players may be rearranged now (no game running or suspended).
     void SetControllersEditable(bool editable);
+    // A game is running or paused in front of the home: its music stays off meanwhile.
+    void SetGameInFront(bool in_front);
 
     enum class BarButton { Settings, Controllers, AddFolder, Multiplayer, Count };
     enum class Zone { Top, Grid, LeftArrow, RightArrow, Bar };
@@ -281,6 +283,7 @@ private:
     Core::HID::HIDCore& hid_core;
     InputCommon::InputSubsystem* input_subsystem = nullptr;
     bool controllers_editable = true;
+    bool game_in_front = false;
 
     // TV effects, keyed by game path so a tile keeps its rhythm across pages and reorders.
     QHash<QString, TileEffect> effects;

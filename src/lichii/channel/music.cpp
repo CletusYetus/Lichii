@@ -326,7 +326,8 @@ public:
         const QString ambient = AmbientFile();
         if (QFileInfo::exists(ambient)) {
             menu_track.Play(ambient);
-        } else {
+        } else if (!ambient_failed) {
+            // Tried once per run: a folder that can't be written isn't composed for again.
             MakeAmbient(ambient);
         }
     }
@@ -360,6 +361,8 @@ private:
             making = false;
             if (written) {
                 Update();
+            } else {
+                ambient_failed = true;
             }
         });
         watcher->setFuture(QtConcurrent::run([path] { return WriteAmbient(path); }));
@@ -368,6 +371,7 @@ private:
     Track menu_track{QStringLiteral("lichii_menu_music"), 280, 6000};
     Track game_track{QStringLiteral("lichii_game_music"), 650, 1200};
     bool making = false;
+    bool ambient_failed = false;
 };
 
 } // namespace

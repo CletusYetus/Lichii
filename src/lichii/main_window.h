@@ -487,6 +487,8 @@ private:
     void SuspendToHome();
     void ResumeSuspended();
     void CloseChannelGame();
+    // Saves the config with the player's own Mute while a suspended game is muted by Lichii.
+    void SaveConfigKeepingMute();
     void LaunchFromChannel(const QString& path, u64 program_id);
     void OpenChannelDiscord();
     void ResumeWhenButtonsReleased();
