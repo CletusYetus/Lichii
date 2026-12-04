@@ -43,6 +43,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -88,6 +89,7 @@
 #include "lichii/mod_store/mod_store_install.h"
 #include "lichii/nup_dialogs.h"
 #include "lichii/spotlight/dialog.h"
+#include "lichii/spotlight/hero_art.h"
 #include "lichii/spotlight/menu.h"
 #include "lichii/spotlight/settings_page.h"
 #include "lichii/spotlight/theme.h"
@@ -683,7 +685,7 @@ void ConfigurePerGame::BuildSettings() {
         tr("Artwork"),
         archive_icon_file ? tr("How this game looks in your library. Icons go into the game file.")
                           : tr("How this game looks in your library. Stays on this PC."),
-        QStringLiteral("image"), Tints::Gold(), {}, true);
+        QStringLiteral("image"), Tints::Gold());
     const int info = settings_page->AddCategory(
         tr("Info"), tr("What Lichii knows about this game and its file"), QStringLiteral("info"),
         Tints::Lavender(), tr("Info and file"), true);
@@ -1415,9 +1417,111 @@ void ConfigurePerGame::BuildArtworkPage(int category) {
     artwork_problem->hide();
     layout->addWidget(artwork_problem);
     layout->addWidget(NoteStrip(icon_destination, NoteKind::Info));
+
+    // Banner: the wide picture behind the game on the Lichii and Channel home screens.
+    auto* banner_row = new QHBoxLayout;
+    banner_row->setSpacing(18);
+    banner_image = new QLabel;
+    banner_image->setFixedSize(320, 180);
+    banner_row->addWidget(banner_image, 0, Qt::AlignTop);
+    auto* banner_side = new QVBoxLayout;
+    banner_side->setSpacing(12);
+    banner_side->addWidget(SettingsPage::Text(tr("Banner"), 13, 600, true));
+    auto* banner_hint = SettingsPage::Text(
+        tr("The wide picture shown behind this game on the home screens. Pick any image; wide "
+           "ones (16:9) fit best. Saved right away."),
+        12, 400);
+    Spotlight::SetTextColor(banner_hint, Color::TextMuted());
+    banner_hint->setWordWrap(true);
+    banner_side->addWidget(banner_hint);
+    auto* banner_actions = new QHBoxLayout;
+    banner_actions->setSpacing(8);
+    auto* choose_banner = new ActionPill(tr("Choose banner..."), QStringLiteral("image"), fill,
+                                         Color::Text());
+    auto* remove_banner = new ActionPill(tr("Remove banner"), QStringLiteral("trash"),
+                                         Spotlight::Color::WithAlpha(Spotlight::Color::Destructive(), 0x1f),
+                                         Color::AccentLight());
+    banner_actions->addWidget(choose_banner);
+    banner_actions->addWidget(remove_banner);
+    banner_actions->addStretch();
+    banner_side->addLayout(banner_actions);
+    banner_side->addStretch(1);
+    banner_row->addLayout(banner_side, 1);
+    auto* banner_block = new QWidget;
+    banner_block->setProperty("spotlightTransparent", true);
+    banner_block->setLayout(banner_row);
+    banner_block->setVisible(title_id != 0);
+    layout->addWidget(banner_block);
+    connect(choose_banner, &QAbstractButton::clicked, this, [this] {
+        const QString selected = QtCommon::Frontend::GetOpenFileName(
+            tr("Select Banner"), QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
+            tr("Images (*.png *.jpg *.jpeg *.bmp *.webp);;All Files (*)"));
+        if (selected.isEmpty()) {
+            return;
+        }
+        const QImage image = QFileInfo(selected).size() <= 32LL * 1024 * 1024 ? QImage(selected)
+                                                                               : QImage{};
+        if (image.isNull() || !Spotlight::HeroArt::Instance().SetCustom(title_id, image)) {
+            QMessageBox::warning(this, tr("Invalid Image"),
+                                 tr("Select a PNG, JPEG, BMP or WebP image up to 32 MiB."));
+            return;
+        }
+        UpdateBannerPreview();
+    });
+    connect(remove_banner, &QAbstractButton::clicked, this, [this] {
+        Spotlight::HeroArt::Instance().ClearCustom(title_id);
+        UpdateBannerPreview();
+    });
+    connect(&Spotlight::HeroArt::Instance(), &Spotlight::HeroArt::Ready, banner_image,
+            [this](u64 program_id) {
+                if (program_id == title_id) {
+                    UpdateBannerPreview();
+                }
+            });
+
     layout->addStretch(1);
-    settings_page->AddBlock(category, page, tr("Artwork"), true);
+    settings_page->AddBlock(category, page, tr("Artwork"));
     UpdateIconPreview(shown_icon);
+    UpdateBannerPreview();
+}
+
+void ConfigurePerGame::UpdateBannerPreview() {
+    if (banner_image == nullptr) {
+        return;
+    }
+    QImage art = Spotlight::HeroArt::Instance().Image(title_id);
+    if (art.isNull() && title_id != 0) {
+        art = QImage(Spotlight::HeroArt::Path(title_id));
+    }
+    const qreal ratio = banner_image->devicePixelRatioF();
+    QPixmap preview(banner_image->size() * ratio);
+    preview.setDevicePixelRatio(ratio);
+    preview.fill(Qt::transparent);
+    QPainter painter(&preview);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    const QRectF bounds(QPointF(0, 0), QSizeF(banner_image->size()));
+    QPainterPath round;
+    round.addRoundedRect(bounds.adjusted(0.5, 0.5, -0.5, -0.5), 14, 14);
+    painter.setClipPath(round);
+    painter.fillRect(bounds, Spotlight::Color::Fill());
+    if (!art.isNull()) {
+        const QSizeF scaled = QSizeF(art.size()).scaled(bounds.size(), Qt::KeepAspectRatioByExpanding);
+        painter.drawImage(QRectF(bounds.center().x() - scaled.width() / 2,
+                                 bounds.center().y() - scaled.height() / 2, scaled.width(),
+                                 scaled.height()),
+                          art);
+    } else {
+        painter.setPen(Spotlight::Color::TextMuted());
+        painter.setFont(Spotlight::Font(13, 600));
+        painter.drawText(bounds, Qt::AlignCenter, tr("No banner yet"));
+    }
+    painter.setClipping(false);
+    painter.setPen(QPen(Spotlight::Color::StrokeSubtle(), 1));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawPath(round);
+    painter.end();
+    banner_image->setPixmap(preview);
 }
 
 void ConfigurePerGame::ShowArtworkProblem(const QString& text, bool error) {

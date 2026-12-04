@@ -86,20 +86,12 @@ QString PathKey(const QString& path) {
     return QDir::cleanPath(QDir::fromNativeSeparators(path)).toCaseFolded();
 }
 
-// A soft, blurred wash of a game's icon, behind the icon on its tile.
-QImage SoftBackdrop(const QPixmap& icon) {
-    static QHash<qint64, QImage> cache;
-    if (const auto it = cache.constFind(icon.cacheKey()); it != cache.cend()) {
-        return *it;
-    }
-    QImage wash = icon.toImage()
-                      .scaled(8, 8, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
-                      .scaled(96, 72, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    if (cache.size() > 512) {
-        cache.clear();
-    }
-    cache.insert(icon.cacheKey(), wash);
-    return wash;
+void PaintCover(QPainter& p, const QRectF& rect, const QPixmap& image) {
+    const QSizeF scaled = QSizeF(image.size()).scaled(rect.size(), Qt::KeepAspectRatioByExpanding);
+    const QRectF target(rect.center().x() - scaled.width() / 2,
+                        rect.center().y() - scaled.height() / 2, scaled.width(), scaled.height());
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.drawPixmap(target, image, QRectF(image.rect()));
 }
 
 void PaintCover(QPainter& p, const QRectF& rect, const QImage& image) {
@@ -122,14 +114,8 @@ void PaintTileArt(QPainter& p, const QRectF& rect, const Tile& tile, qreal radiu
     if (!override_frame.isNull()) {
         PaintCover(p, rect, override_frame);
     } else if (tile.has_icon && !tile.icon.isNull()) {
-        p.drawImage(rect, SoftBackdrop(tile.icon));
-        p.fillRect(rect, QColor(0, 0, 0, Theme::Light() ? 40 : 80));
-        const qreal side = std::min(rect.height(), rect.width()) * 0.84;
-        const QRectF icon(rect.center().x() - side / 2, rect.center().y() - side / 2, side, side);
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(0, 0, 0, 70));
-        p.drawRoundedRect(icon.translated(0, side * 0.025), side * 0.1, side * 0.1);
-        ArtworkImage::PaintIcon(p, icon, tile.icon, side * 0.1);
+        // The icon fills the whole tile, trimmed at the edges to the tile's shape.
+        PaintCover(p, rect, tile.icon);
     } else {
         ArtworkImage::PaintMissingArt(p, rect, radius);
         p.setPen(Theme::InkSoft());
@@ -149,8 +135,8 @@ void PaintBannerArt(QPainter& p, const QRectF& rect, const Tile& tile, const QIm
     if (!frame.isNull()) {
         PaintCover(p, rect, frame);
     } else if (!art.isNull()) {
-        p.fillRect(rect, Theme::BackdropLow());
-        Spotlight::HeroArt::Paint(p, rect, art);
+        // The banner fills the whole screen.
+        PaintCover(p, rect, art);
     } else {
         QColor tint = Spotlight::HeroArt::Tint(tile.icon);
         tint.setAlpha(255);
@@ -159,11 +145,8 @@ void PaintBannerArt(QPainter& p, const QRectF& rect, const Tile& tile, const QIm
         wash.setColorAt(1.0, tint.darker(170));
         p.fillRect(rect, wash);
         if (!tile.icon.isNull()) {
-            const qreal side = rect.height() * 0.62;
-            ArtworkImage::PaintIcon(p,
-                                    QRectF(rect.center().x() - side / 2,
-                                           rect.center().y() - side / 2, side, side),
-                                    tile.icon, side * 0.1);
+            // No banner: the icon fills the screen instead.
+            PaintCover(p, rect, tile.icon);
         }
     }
     p.restore();

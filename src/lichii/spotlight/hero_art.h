@@ -39,6 +39,12 @@ public:
     // Null while the art loads and for a game without art.
     QImage Image(u64 program_id) const;
     void Request(u64 program_id, const QString& title);
+    // A banner the user picked for this game; replaces any found online. False if not saved.
+    bool SetCustom(u64 program_id, const QImage& image);
+    // Forgets the game's banner so it is looked up again.
+    void ClearCustom(u64 program_id);
+    // Where the game's banner is kept on disk.
+    static QString Path(u64 program_id);
 
     // Draws art sharp into bounds: wide art covers them, narrower art fills their height on the
     // right and fades out to the left.

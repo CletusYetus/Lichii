@@ -126,6 +126,36 @@ HeroArt::~HeroArt() {
     pool.waitForDone();
 }
 
+QString HeroArt::Path(u64 program_id) {
+    return ArtPath(program_id, "jpg");
+}
+
+bool HeroArt::SetCustom(u64 program_id, const QImage& image) {
+    if (program_id == 0 || image.isNull()) {
+        return false;
+    }
+    const QImage stored = Store(program_id, image);
+    if (stored.isNull() || !QFile::exists(ArtPath(program_id, "jpg"))) {
+        return false;
+    }
+    QFile::remove(ArtPath(program_id, "none"));
+    without_art.remove(program_id);
+    images.insert(program_id, new QImage(stored), std::max<qsizetype>(1, stored.sizeInBytes() / 1024));
+    emit Ready(program_id);
+    return true;
+}
+
+void HeroArt::ClearCustom(u64 program_id) {
+    if (program_id == 0) {
+        return;
+    }
+    QFile::remove(ArtPath(program_id, "jpg"));
+    QFile::remove(ArtPath(program_id, "none"));
+    images.remove(program_id);
+    without_art.remove(program_id);
+    emit Ready(program_id);
+}
+
 QImage HeroArt::Image(u64 program_id) const {
     const QImage* image = images.object(program_id);
     return image ? *image : QImage{};

@@ -136,6 +136,7 @@ private:
     /// Shown on the Artwork page: a warning when detection finds nothing, an error when saving
     /// fails.
     void ShowArtworkProblem(const QString& text, bool error);
+    void UpdateBannerPreview();
     void UpdateModsSummary();
     void UpdateSpotlightIdentity();
 
@@ -185,6 +186,7 @@ private:
     QLabel* game_banner_version = nullptr;
     int artwork_category = -1;
     QLabel* artwork_image = nullptr;
+    QLabel* banner_image = nullptr;
     QLabel* info_image = nullptr;
     QWidget* artwork_detecting = nullptr;
     QWidget* artwork_problem = nullptr;

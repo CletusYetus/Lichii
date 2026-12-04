@@ -12,6 +12,10 @@
 #include <utility>
 #include <vector>
 #include <QDialog>
+#include <QList>
+#include <QPixmap>
+#include <QString>
+#include "common/common_types.h"
 #include "common/settings_enums.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/util/vk.h"
@@ -93,6 +97,14 @@ public:
     /// Opens on the Controls page, where each player's buttons are mapped.
     void OpenControls();
 
+    /// The games the Artwork page offers icons and banners for.
+    struct ArtworkGame {
+        QString title;
+        u64 program_id = 0;
+        QPixmap icon;
+    };
+    void SetArtworkGames(QList<ArtworkGame> games);
+
     /// A new interface language was applied: the dialog closed to be opened again translated.
     bool ReopenRequested() const {
         return reopen_requested;
@@ -108,6 +120,8 @@ signals:
     void GraphicsPresetChanged();
     /// The background brightness slider moved; Spotlight::BackgroundTone holds the preview.
     void BackgroundTonePreviewed();
+    /// A game's custom icon was set or removed on the Artwork page.
+    void CustomArtworkChanged(u64 program_id);
 
 private:
     void changeEvent(QEvent* event) override;
@@ -134,6 +148,7 @@ private:
     void BuildGraphics(int graphics);
     void BuildControls(int category, int shortcuts);
     void BuildShortcuts(int shortcuts);
+    void BuildArtwork(int artwork);
     void BuildSystem(int system_page);
     void BuildProfiles(int profiles);
     void RebuildProfiles();
@@ -215,6 +230,7 @@ private:
     std::optional<Settings::LauncherStyle> pending_launcher_style;
     QCheckBox* pause_menu_chord = nullptr;
     int controls_category = -1;
+    QList<ArtworkGame> artwork_games;
     QCheckBox* channel_auto_order = nullptr;
     QCheckBox* channel_sounds = nullptr;
     QVector<UISettings::GameDir> game_dirs;

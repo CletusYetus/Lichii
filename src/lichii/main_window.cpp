@@ -5653,6 +5653,45 @@ auto CaptureGameListPresentation() {
 }
 } // namespace
 
+namespace {
+
+// Every game in the library once, by name, for the Artwork settings page.
+QList<ConfigureDialog::ArtworkGame> ArtworkGames(const QStandardItemModel* model) {
+    QList<ConfigureDialog::ArtworkGame> games;
+    QSet<u64> seen;
+    std::function<void(const QStandardItem*)> walk = [&](const QStandardItem* parent) {
+        for (int row = 0; row < parent->rowCount(); ++row) {
+            const QStandardItem* item = parent->child(row);
+            if (item == nullptr) {
+                continue;
+            }
+            if (item->data(GameListItem::TypeRole).value<GameListItemType>() ==
+                GameListItemType::Game) {
+                const u64 id = item->data(GameListItemPath::ProgramIdRole).toULongLong();
+                if (id == 0 || seen.contains(id)) {
+                    continue;
+                }
+                seen.insert(id);
+                QPixmap icon;
+                const QVariant decoration = item->data(Qt::DecorationRole);
+                if (decoration.canConvert<QPixmap>()) {
+                    icon = decoration.value<QPixmap>();
+                }
+                games.append({item->data(GameListItemPath::TitleRole).toString(), id, icon});
+            } else if (item->hasChildren()) {
+                walk(item);
+            }
+        }
+    };
+    walk(model->invisibleRootItem());
+    std::sort(games.begin(), games.end(), [](const auto& a, const auto& b) {
+        return QString::localeAwareCompare(a.title, b.title) < 0;
+    });
+    return games;
+}
+
+} // namespace
+
 void MainWindow::OnConfigure() {
     const auto old_theme = UISettings::values.theme;
     const bool old_discord_presence = UISettings::values.enable_discord_presence.GetValue();
@@ -5696,6 +5735,9 @@ void MainWindow::OnConfigure() {
         return Spotlight::BackgroundTone() != themed_tone;
     };
 
+    configure_dialog.SetArtworkGames(ArtworkGames(game_list->GetModel()));
+    connect(&configure_dialog, &ConfigureDialog::CustomArtworkChanged, game_list,
+            &GameList::OnCustomArtworkChanged);
     if (std::exchange(open_controls_next, false)) {
         configure_dialog.OpenControls();
     }

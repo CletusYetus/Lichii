@@ -16,7 +16,14 @@
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QIcon>
+#include <QMessageBox>
+#include <QStandardPaths>
+#include <QUrl>
 #include <QFileDialog>
 #include <QFontMetrics>
 #include <QGroupBox>
@@ -67,7 +74,11 @@
 #include "lichii/configuration/configure_ui.h"
 #include "lichii/configuration/configure_web.h"
 #include "lichii/configuration/shared_widget.h"
+#include "lichii/game/artwork_image.h"
 #include "lichii/hotkeys.h"
+#include "lichii/spotlight/hero_art.h"
+#include "qt_common/abstract/frontend.h"
+#include "qt_common/util/game.h"
 #include "lichii/spotlight/dialog.h"
 #include "lichii/spotlight/settings_get_started.h"
 #include "lichii/spotlight/settings_page.h"
@@ -838,6 +849,221 @@ void ConfigureDialog::OpenControls() {
     }
 }
 
+void ConfigureDialog::SetArtworkGames(QList<ArtworkGame> games) {
+    artwork_games = std::move(games);
+}
+
+namespace {
+
+// A rounded preview of an image drawn to cover size, or a note when there is none.
+QPixmap ArtworkPreview(const QImage& image, QSize size, qreal ratio, const QString& empty) {
+    QPixmap preview(size * ratio);
+    preview.setDevicePixelRatio(ratio);
+    preview.fill(Qt::transparent);
+    QPainter painter(&preview);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    const QRectF bounds(QPointF(0, 0), QSizeF(size));
+    QPainterPath round;
+    round.addRoundedRect(bounds.adjusted(0.5, 0.5, -0.5, -0.5), 14, 14);
+    painter.setClipPath(round);
+    painter.fillRect(bounds, Spotlight::Color::Fill());
+    if (!image.isNull()) {
+        const QSizeF scaled =
+            QSizeF(image.size()).scaled(bounds.size(), Qt::KeepAspectRatioByExpanding);
+        painter.drawImage(QRectF(bounds.center().x() - scaled.width() / 2,
+                                 bounds.center().y() - scaled.height() / 2, scaled.width(),
+                                 scaled.height()),
+                          image);
+    } else {
+        painter.setPen(Spotlight::Color::TextMuted());
+        painter.setFont(Spotlight::Font(13, 600));
+        painter.drawText(bounds.adjusted(8, 8, -8, -8), Qt::AlignCenter | Qt::TextWordWrap, empty);
+    }
+    painter.setClipping(false);
+    painter.setPen(QPen(Spotlight::Color::StrokeSubtle(), 1));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawPath(round);
+    return preview;
+}
+
+} // namespace
+
+void ConfigureDialog::BuildArtwork(int category) {
+    using Spotlight::SettingsPage;
+    namespace Color = Spotlight::Color;
+
+    // Game pictures: pick a game, then its icon (library tiles) and banner (behind the game).
+    auto* pictures = settings_page->AddSection(category, tr("Game pictures"));
+    auto* block = new QWidget;
+    block->setProperty("spotlightTransparent", true);
+    auto* layout = new QVBoxLayout(block);
+    layout->setContentsMargins(0, 4, 0, 4);
+    layout->setSpacing(14);
+    auto* game = new QComboBox;
+    game->setMinimumHeight(38);
+    for (const auto& entry : artwork_games) {
+        game->addItem(entry.icon.isNull() ? QIcon{} : QIcon(entry.icon), entry.title,
+                      QVariant::fromValue<qulonglong>(entry.program_id));
+    }
+    game->setEnabled(!artwork_games.isEmpty());
+    layout->addWidget(game);
+    if (artwork_games.isEmpty()) {
+        layout->addWidget(SettingsPage::Note(tr("Add games to your library to set their pictures.")));
+    }
+    auto* row = new QHBoxLayout;
+    row->setSpacing(18);
+    const auto column = [&](const QString& title, QLabel*& preview, QSize size,
+                            QAbstractButton*& choose, QAbstractButton*& remove) {
+        auto* box = new QVBoxLayout;
+        box->setSpacing(8);
+        box->addWidget(SettingsPage::Text(title, 13, 600, true));
+        preview = new QLabel;
+        preview->setFixedSize(size);
+        box->addWidget(preview);
+        auto* buttons = new QHBoxLayout;
+        buttons->setSpacing(8);
+        choose = SettingsPage::Manage(tr("Choose..."));
+        remove = SettingsPage::Manage(tr("Remove"));
+        buttons->addWidget(choose);
+        buttons->addWidget(remove);
+        buttons->addStretch();
+        box->addLayout(buttons);
+        box->addStretch(1);
+        row->addLayout(box);
+    };
+    QLabel* icon_preview = nullptr;
+    QLabel* banner_preview = nullptr;
+    QAbstractButton* choose_icon = nullptr;
+    QAbstractButton* remove_icon = nullptr;
+    QAbstractButton* choose_banner = nullptr;
+    QAbstractButton* remove_banner = nullptr;
+    column(tr("Icon"), icon_preview, {180, 180}, choose_icon, remove_icon);
+    column(tr("Banner"), banner_preview, {320, 180}, choose_banner, remove_banner);
+    row->addStretch(1);
+    layout->addLayout(row);
+    auto* hint = SettingsPage::Text(
+        tr("The icon shows on library and Channel tiles; the banner is the wide picture behind "
+           "the game on the home screens. Changes are saved right away."),
+        12, 400);
+    Spotlight::SetTextColor(hint, Color::TextMuted());
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+    pictures->addWidget(block);
+
+    const auto current = [this, game]() -> std::pair<u64, QPixmap> {
+        const int index = game->currentIndex();
+        if (index < 0 || index >= artwork_games.size()) {
+            return {0, {}};
+        }
+        return {artwork_games[index].program_id, artwork_games[index].icon};
+    };
+    const auto refresh = [current, icon_preview, banner_preview, choose_icon, remove_icon,
+                          choose_banner, remove_banner] {
+        const auto [id, icon] = current();
+        const qreal ratio = icon_preview->devicePixelRatioF();
+        QImage icon_image;
+        if (const auto custom = QtCommon::Game::ReadCustomArtwork(id); !custom.empty()) {
+            icon_image = QImage::fromData(custom.data(), static_cast<int>(custom.size()));
+        }
+        if (icon_image.isNull()) {
+            icon_image = icon.toImage();
+        }
+        icon_preview->setPixmap(
+            ArtworkPreview(icon_image, icon_preview->size(), ratio, tr("No icon")));
+        QImage banner = Spotlight::HeroArt::Instance().Image(id);
+        if (banner.isNull() && id != 0) {
+            banner = QImage(Spotlight::HeroArt::Path(id));
+        }
+        banner_preview->setPixmap(ArtworkPreview(banner, banner_preview->size(), ratio,
+                                                 tr("No banner yet")));
+        for (auto* button : {choose_icon, remove_icon, choose_banner, remove_banner}) {
+            button->setEnabled(id != 0);
+        }
+    };
+    connect(game, &QComboBox::currentIndexChanged, block, [refresh](int) { refresh(); });
+    connect(&Spotlight::HeroArt::Instance(), &Spotlight::HeroArt::Ready, block,
+            [refresh](u64) { refresh(); });
+    const auto pick_file = [this](const QString& title) {
+        return QtCommon::Frontend::GetOpenFileName(
+            title, QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
+            tr("Images (*.png *.jpg *.jpeg *.bmp *.webp);;All Files (*)"));
+    };
+    connect(choose_icon, &QAbstractButton::clicked, block, [this, current, refresh, pick_file] {
+        const u64 id = current().first;
+        const QString path = pick_file(tr("Select Game Icon"));
+        if (id == 0 || path.isEmpty()) {
+            return;
+        }
+        QFile file(path);
+        QImage image;
+        if (file.open(QIODevice::ReadOnly) && file.size() <= ArtworkImage::MaxBytes) {
+            image = ArtworkImage::SquareIcon(ArtworkImage::Decode(file.readAll()));
+        }
+        if (image.isNull() || !QtCommon::Game::SaveCustomArtwork(id, image)) {
+            QMessageBox::warning(this, tr("Invalid Image"),
+                                 tr("Select a PNG, JPEG, BMP or WebP image up to 8 MiB."));
+            return;
+        }
+        emit CustomArtworkChanged(id);
+        refresh();
+    });
+    connect(remove_icon, &QAbstractButton::clicked, block, [this, current, refresh] {
+        const u64 id = current().first;
+        if (id != 0 && QtCommon::Game::RemoveCustomArtwork(id)) {
+            emit CustomArtworkChanged(id);
+        }
+        refresh();
+    });
+    connect(choose_banner, &QAbstractButton::clicked, block, [this, current, refresh, pick_file] {
+        const u64 id = current().first;
+        const QString path = pick_file(tr("Select Banner"));
+        if (id == 0 || path.isEmpty()) {
+            return;
+        }
+        const QImage image =
+            QFileInfo(path).size() <= 32LL * 1024 * 1024 ? QImage(path) : QImage{};
+        if (image.isNull() || !Spotlight::HeroArt::Instance().SetCustom(id, image)) {
+            QMessageBox::warning(this, tr("Invalid Image"),
+                                 tr("Select a PNG, JPEG, BMP or WebP image up to 32 MiB."));
+            return;
+        }
+        refresh();
+    });
+    connect(remove_banner, &QAbstractButton::clicked, block, [current, refresh] {
+        Spotlight::HeroArt::Instance().ClearCustom(current().first);
+        refresh();
+    });
+    refresh();
+
+    // Online sources: with a key, Lichii finds missing icons and banners by itself.
+    auto* online = settings_page->AddSection(category, tr("Find pictures online"));
+    for (auto* edit : ui_tab->findChildren<QLineEdit*>()) {
+        if (edit->echoMode() == QLineEdit::Password) {
+            SettingsPage::AddRow(online, tr("SteamGridDB API key"),
+                                 tr("Free from steamgriddb.com (Preferences > API). Empty turns "
+                                    "the lookup off."),
+                                 QStringLiteral("key"), Tints::Gold(),
+                                 SettingsPage::BindLineEdit(edit));
+            break;
+        }
+    }
+    if (auto* iidb = ui_tab->findChild<QAbstractButton*>(QStringLiteral("iidb_api_key"))) {
+        SettingsPage::AddRow(online, tr("iiDB artwork API key"),
+                             tr("Another source for icons and banners"), QStringLiteral("key"),
+                             Tints::Gold(), SettingsPage::BindButton(iidb, tr("Add key")));
+    }
+    auto* open_folder = SettingsPage::Manage(tr("Open"));
+    connect(open_folder, &QAbstractButton::clicked, this, [] {
+        const QString folder = QFileInfo(Spotlight::HeroArt::Path(0)).absolutePath();
+        QDir().mkpath(folder);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+    });
+    SettingsPage::AddRow(online, tr("Banner folder"),
+                         tr("Banners are kept here as <game ID>.jpg"), QStringLiteral("folder"),
+                         Tints::Green(), open_folder);
+}
+
 void ConfigureDialog::ApplyConfiguration() {
     general_tab->ApplyConfiguration();
     ui_tab->ApplyConfiguration();
@@ -992,6 +1218,9 @@ void ConfigureDialog::BuildSettings() {
     const int multiplayer =
         settings_page->AddCategory(tr("Multiplayer"), tr("Local wireless, LAN and online play"),
                                    QStringLiteral("users"), Tints::Green());
+    const int artwork = settings_page->AddCategory(
+        tr("Artwork"), tr("Icons and banners for your games, and where to find them online"),
+        QStringLiteral("image"), Tints::Gold());
     const int shortcuts = settings_page->AddCategory(
         tr("Shortcuts"), tr("Click a keyboard or controller binding to change it."),
         QStringLiteral("keyboard"), Tints::Gold());
@@ -1135,6 +1364,7 @@ void ConfigureDialog::BuildSettings() {
          }) {
         settings_page->AddPage(category, make, name);
     }
+    settings_page->SetBuilder(artwork, [this, artwork] { BuildArtwork(artwork); });
     settings_page->SetBuilder(shortcuts, [this, shortcuts] { BuildShortcuts(shortcuts); });
     using Spotlight::AdvancedSection;
     for (const auto& [category, text] : std::initializer_list<std::pair<int, QString>>{
