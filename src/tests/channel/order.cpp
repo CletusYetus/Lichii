@@ -43,3 +43,15 @@ TEST_CASE("A rearranged order keeps the pinned game first", "[channel][order]") 
     REQUIRE(Channel::Order::ArrangeCustom(paths, custom, std::string{"c.nsp"}, by_title) ==
             std::vector<int>{0, 3, 1, 2});
 }
+
+TEST_CASE("Empty places the player left stay where they were", "[channel][order]") {
+    const std::string blank{"#blank"};
+    const std::vector<std::string> custom{"c.nsp", "#blank", "a.nsp", "#blank", "#blank"};
+    // c, a gap, a, then the rest (b, d) by title; the gaps at the end are dropped.
+    REQUIRE(Channel::Order::ArrangeWithGaps(paths, custom, std::string{"c.nsp"}, blank,
+                                            by_title) == std::vector<int>{0, -1, 1, 3, 2});
+    // Without a pinned game a leading gap is dropped too.
+    const std::vector<std::string> leading{"#blank", "d.nsp"};
+    REQUIRE(Channel::Order::ArrangeWithGaps(paths, leading, std::string{}, blank, by_title) ==
+            std::vector<int>{2, 1, 3, 0});
+}

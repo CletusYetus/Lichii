@@ -227,6 +227,7 @@ private:
     Spotlight::SettingsPage* settings_page = nullptr;
     Spotlight::ToggleSwitch* start_fullscreen = nullptr;
     QSlider* background_tone = nullptr;
+    QSlider* channel_music_volume = nullptr;
     std::optional<Settings::LauncherStyle> pending_launcher_style;
     QCheckBox* pause_menu_chord = nullptr;
     int controls_category = -1;

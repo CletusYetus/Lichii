@@ -141,6 +141,8 @@ struct Values {
     Setting<bool> channel_intro{linkage, true, "channel_intro", Category::Ui};
     // Channel: soft background music on the home screen.
     Setting<bool> channel_music{linkage, true, "channel_music", Category::Ui};
+    // Channel: loudness of the menu music, 0 to 100 (50 is the original level).
+    Setting<int> channel_music_volume{linkage, 50, "channel_music_volume", Category::Ui};
     // Channel: a game's own music file plays while its tile is selected.
     Setting<bool> channel_game_music{linkage, true, "channel_game_music", Category::Ui};
     Setting<bool> show_low_ram_warning{linkage, true, "show_low_ram_warning", Category::Ui};

@@ -213,6 +213,18 @@ public:
         return path;
     }
 
+    // A new full level (out of 1000); applied at once unless the track is still fading in.
+    void SetLevel(int level) {
+        level = std::clamp(level, 0, 1000);
+        if (level == volume) {
+            return;
+        }
+        volume = level;
+        if (playing && !fade.isActive()) {
+            SetVolume(volume);
+        }
+    }
+
     void Play(const QString& file) {
         if (file != path) {
             Close();
@@ -302,6 +314,9 @@ public:
             menu_track.Pause();
             return;
         }
+        // 50% on the slider is the level the music first came with (280 of 1000).
+        menu_track.SetLevel(
+            std::clamp(UISettings::values.channel_music_volume.GetValue(), 0, 100) * 280 / 50);
         const QString ambient = AmbientFile();
         if (QFileInfo::exists(ambient)) {
             menu_track.Play(ambient);

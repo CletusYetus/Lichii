@@ -327,6 +327,13 @@ void PaintEmptyScreen(QPainter& p, const QRectF& rect) {
 }
 
 // An outline chat bubble, the glyph of the Discord button.
+constexpr QLatin1StringView BlankPrefix{"#blank"};
+
+// An empty place in the grid: a tile without a game.
+bool IsBlank(const Tile& tile) {
+    return tile.path.startsWith(BlankPrefix);
+}
+
 // Two little legs under a tile, swinging with `stride`.
 void PaintLegs(QPainter& p, const QRectF& r, qreal length, qreal stride) {
     const QColor ink = Theme::Ink();
@@ -568,18 +575,25 @@ void Home::Rebuild() {
         const QString pinned = !current.isEmpty() ? current
                                : recent.empty()   ? QString{}
                                                   : recent.front();
-        order = Order::ArrangeCustom(paths, custom, pinned, by_title);
+        order = Order::ArrangeWithGaps(paths, custom, pinned, QString(BlankPrefix), by_title);
     } else {
         order = Order::Arrange(paths, recent, current, auto_order, by_title);
     }
     QList<Tile> next;
     next.reserve(found.size());
     for (const int index : order) {
-        next.append(found[index]);
+        if (index < 0) {
+            Tile blank;
+            blank.path = QString(BlankPrefix);
+            next.append(blank);
+        } else {
+            next.append(found[index]);
+        }
     }
 
     const QString keep = selected >= 0 && selected < tiles.size() ? tiles[selected].path : QString{};
     tiles = std::move(next);
+    PadBlanks();
     selected = 0;
     for (int i = 0; i < tiles.size(); ++i) {
         if (tiles[i].path == keep) {
@@ -895,7 +909,8 @@ void Home::Activate() {
         break;
     case Zone::Grid:
         if (selected >= 0 && selected < tiles.size() &&
-            selected / Grid::PageSize(Shape()) == page && !IsGone(selected)) {
+            selected / Grid::PageSize(Shape()) == page && !IsGone(selected) &&
+            !IsBlank(tiles[selected])) {
             OpenBanner(selected);
         }
         break;
@@ -1592,7 +1607,10 @@ void Home::SaveOrder() {
     QStringList order;
     order.reserve(tiles.size());
     for (const auto& tile : tiles) {
-        order.push_back(PathKey(tile.path));
+        order.push_back(IsBlank(tile) ? QString(BlankPrefix) : PathKey(tile.path));
+    }
+    while (!order.isEmpty() && order.back() == BlankPrefix) {
+        order.removeLast();
     }
     Art::SetCustomOrder(order);
     if (was_auto) {
@@ -1608,6 +1626,38 @@ bool Home::IsGone(int index) const {
     return path == missing_path ||
            ((antic.kind == Antic::Kind::Walk || antic.kind == Antic::Kind::Hinge) &&
             antic.path == path);
+}
+
+void Home::PadBlanks() {
+    const QString keep = selected >= 0 && selected < tiles.size() ? tiles[selected].path : QString{};
+    while (!tiles.isEmpty() && IsBlank(tiles.back())) {
+        tiles.removeLast();
+    }
+    if (tiles.isEmpty()) {
+        return; // No games: the page says how to add some.
+    }
+    const int page_size = Grid::PageSize(Shape());
+    while (tiles.size() % page_size != 0) {
+        Tile blank;
+        blank.path = QString(BlankPrefix);
+        tiles.append(blank);
+    }
+    // Numbered, so each has its own effects and can be the one that walks off.
+    int number = 0;
+    for (auto& tile : tiles) {
+        if (IsBlank(tile)) {
+            tile.path = QStringLiteral("%1%2").arg(BlankPrefix).arg(number++);
+        }
+    }
+    if (!keep.isEmpty()) {
+        for (int i = 0; i < tiles.size(); ++i) {
+            if (tiles[i].path == keep) {
+                selected = i;
+                break;
+            }
+        }
+    }
+    selected = std::clamp(selected, 0, static_cast<int>(tiles.size()) - 1);
 }
 
 void Home::PageChanged() {
@@ -1789,6 +1839,7 @@ void Home::resizeEvent(QResizeEvent* event) {
             overlay->setGeometry(rect());
         }
     }
+    PadBlanks();
     // The page follows the focused tile when the number of tiles per page changes.
     if (!tiles.isEmpty() && zone == Zone::Grid) {
         page = selected / Grid::PageSize(Shape());
@@ -2121,6 +2172,17 @@ void Home::paintEvent(QPaintEvent*) {
         if (legs > 0) {
             PaintLegs(p, r, legs, stride);
         }
+        if (IsBlank(tile)) {
+            // An empty set: faint glass that flickers with its own TV effects.
+            Theme::PaintGlass(p, r, 18, Theme::Placeholder(),
+                              focus ? focus_color : Theme::GlassEdge(), focus ? 4.0 : 1.2);
+            if (kind != TileEffect::Kind::None) {
+                PaintWithEffect(p, r.adjusted(7, 7, -7, -7), 13, PaintEmptyScreen, kind,
+                                progress, devicePixelRatioF() * Canvas::Scale(this));
+            }
+            p.restore();
+            return;
+        }
         // A shivering tile also nudges its frame a little.
         QRectF frame_rect = r;
         if (kind == TileEffect::Kind::Wobble) {
@@ -2175,8 +2237,10 @@ void Home::paintEvent(QPaintEvent*) {
                               antic.kind == Antic::Kind::Hinge) &&
                              antic.path == tile.path;
         if (tile.path == missing_path || walking) {
-            // An empty set where the tile was.
-            Theme::PaintGlass(p, r, 18, Theme::Placeholder(), Theme::GlassEdge(), 1.2);
+            // A dashed outline where the tile (or empty set) was.
+            p.setPen(QPen(Theme::GlassEdge(), 2, Qt::DashLine));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(r, 18, 18);
             if (walking) {
                 walkers.push_back(index);
             }
@@ -2226,7 +2290,8 @@ void Home::paintEvent(QPaintEvent*) {
         paint_tile(lifted, lifted_rect, true, lifted_transform, 0, 0);
     }
     // The focused tile's name sits on a label below it.
-    if (!editing && !selected_rect.isNull() && selected >= 0 && selected < tiles.size()) {
+    if (!editing && !selected_rect.isNull() && selected >= 0 && selected < tiles.size() &&
+        !IsBlank(tiles[selected])) {
         p.setFont(name_font);
         const QString name = p.fontMetrics().elidedText(tiles[selected].title, Qt::ElideRight,
                                                         static_cast<int>(selected_rect.width() * 1.4));

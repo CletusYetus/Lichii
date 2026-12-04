@@ -180,6 +180,9 @@ private:
     bool IsGone(int index) const;
     // A missing tile comes back once its page has been left.
     void PageChanged();
+    // Fills the last page with blank tiles (empty places that can be moved, shaken, walk off
+    // and fall off like games) and numbers them.
+    void PadBlanks();
     void AnticTransform(const QRectF& r, qint64 now, QTransform& transform, qreal& legs,
                         qreal& stride) const;
     int PageCount() const;

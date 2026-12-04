@@ -72,4 +72,52 @@ template <typename Str, typename TitleLess>
     return order;
 }
 
+// Like ArrangeCustom, but `custom` may hold `blank` entries: empty places the player moved games
+// around. They come back as -1 at the same places. The rest of the games follow by title, and
+// empty places at the end (or at the start, with no pinned game) are dropped.
+template <typename Str, typename TitleLess>
+[[nodiscard]] std::vector<int> ArrangeWithGaps(const std::vector<Str>& paths,
+                                               const std::vector<Str>& custom, const Str& pinned,
+                                               const Str& blank, TitleLess title_less) {
+    std::vector<int> out;
+    std::vector<bool> used(paths.size(), false);
+    const auto take = [&](const Str& path) {
+        for (std::size_t i = 0; i < paths.size(); ++i) {
+            if (!used[i] && paths[i] == path) {
+                used[i] = true;
+                out.push_back(static_cast<int>(i));
+                return true;
+            }
+        }
+        return false;
+    };
+    const bool has_pinned = pinned != Str{} && take(pinned);
+    for (const auto& entry : custom) {
+        if (entry == blank) {
+            out.push_back(-1);
+        } else {
+            take(entry);
+        }
+    }
+    std::vector<int> rest;
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        if (!used[i]) {
+            rest.push_back(static_cast<int>(i));
+        }
+    }
+    std::stable_sort(rest.begin(), rest.end(), title_less);
+    while (!out.empty() && out.back() == -1) {
+        out.pop_back();
+    }
+    out.insert(out.end(), rest.begin(), rest.end());
+    while (!out.empty() && out.back() == -1) {
+        out.pop_back();
+    }
+    if (!has_pinned) {
+        // The first place is always a game.
+        out.erase(out.begin(), std::find_if(out.begin(), out.end(), [](int i) { return i >= 0; }));
+    }
+    return out;
+}
+
 } // namespace Channel::Order

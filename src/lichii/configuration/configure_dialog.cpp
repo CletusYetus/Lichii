@@ -1153,6 +1153,9 @@ void ConfigureDialog::ApplyConfiguration() {
     if (channel_game_music != nullptr) {
         UISettings::values.channel_game_music = channel_game_music->isChecked();
     }
+    if (channel_music_volume != nullptr) {
+        UISettings::values.channel_music_volume = channel_music_volume->value();
+    }
     if (background_tone != nullptr) {
         UISettings::values.background_tone = Spotlight::BackgroundTone();
     }
@@ -2402,6 +2405,33 @@ void ConfigureDialog::BuildGeneral(int general, int library, int controls) {
                          tr("Channel: soft background music on the home screen"),
                          QStringLiteral("wave-sine"), Color::Accent(),
                          SettingsPage::BindToggle(channel_music));
+
+    // Menu music loudness; 50% is the level it first came with.
+    channel_music_volume = new QSlider(Qt::Horizontal, this);
+    channel_music_volume->hide();
+    channel_music_volume->setRange(0, 100);
+    channel_music_volume->setSingleStep(5);
+    channel_music_volume->setPageStep(10);
+    channel_music_volume->setValue(
+        std::clamp(UISettings::values.channel_music_volume.GetValue(), 0, 100));
+    auto* volume_value = SettingsPage::Text({}, 13, 600);
+    volume_value->setMinimumWidth(52);
+    volume_value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    const auto show_volume = [volume_value](int value) {
+        volume_value->setText(QStringLiteral("%1%").arg(value));
+    };
+    show_volume(channel_music_volume->value());
+    connect(channel_music_volume, &QSlider::valueChanged, this, show_volume);
+    auto* volume_control = new QWidget;
+    volume_control->setProperty("spotlightTransparent", true);
+    auto* volume_layout = new QHBoxLayout(volume_control);
+    volume_layout->setContentsMargins(0, 0, 0, 0);
+    volume_layout->setSpacing(6);
+    volume_layout->addWidget(SettingsPage::BindSlider(channel_music_volume));
+    volume_layout->addWidget(volume_value);
+    SettingsPage::AddRow(look_rows, tr("Menu music volume"),
+                         tr("Channel: how loud the background music plays"),
+                         QStringLiteral("speaker-high"), Color::Accent(), volume_control);
 
     channel_game_music = new QCheckBox(this);
     channel_game_music->hide();
