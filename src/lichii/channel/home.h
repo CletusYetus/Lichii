@@ -139,6 +139,7 @@ private:
     QRectF ArrowRect(bool left) const;
     QRectF DiscordRect() const;
     QRectF UserRect() const;
+    QRectF UserNameRect() const;
     QRectF OnlineRect() const;
     int PageCount() const;
     int TileAt(QPoint position) const;

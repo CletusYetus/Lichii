@@ -60,7 +60,7 @@ namespace Channel {
 
 namespace {
 
-constexpr int HeaderHeight = 76;
+constexpr int HeaderHeight = 104; // Room for the user's picture with the name under it.
 constexpr int BarHeight = 112;
 constexpr int Gap = 20;
 constexpr int ArrowSize = 56;
@@ -575,7 +575,7 @@ void Home::UpdateWindowChrome() {
         chrome_width = controls.width() + 10;
         controls_bar->setGeometry(width() - chrome_width, 0, chrome_width,
                                   std::max(controls.height(), 36));
-        const int drag_left = static_cast<int>(UserRect().right()) + 8;
+        const int drag_left = static_cast<int>(UserNameRect().right()) + 8;
         drag_bar->setGeometry(drag_left, 0,
                               std::max(0, static_cast<int>(DiscordRect().left()) - 8 - drag_left),
                               HeaderHeight);
@@ -589,9 +589,10 @@ int Home::PageCount() const {
 }
 
 QRectF Home::GridArea() const {
-    const qreal margin_x = std::max(16.0 + ArrowSize, width() * 0.08);
-    return QRectF(margin_x, HeaderHeight, width() - 2 * margin_x,
-                  height() - BarHeight - HeaderHeight - 44);
+    // Tiles sit a little smaller than the space allows, with more room around them.
+    const qreal margin_x = std::max(28.0 + ArrowSize, width() * 0.11);
+    return QRectF(margin_x, HeaderHeight + 8, width() - 2 * margin_x,
+                  height() - BarHeight - HeaderHeight - 72);
 }
 
 QRectF Home::BarArea() const {
@@ -619,8 +620,13 @@ QRectF Home::ArrowRect(bool left) const {
 
 QRectF Home::UserRect() const {
     const qreal margin = std::max(32.0, width() * 0.04);
-    const qreal size = 44;
-    return QRectF(margin, (HeaderHeight - size) / 2 + 4, size, size);
+    const qreal size = 58;
+    return QRectF(margin + 26, 12, size, size);
+}
+
+QRectF Home::UserNameRect() const {
+    const QRectF user = UserRect();
+    return QRectF(user.center().x() - 55, user.bottom() + 4, 110, 18);
 }
 
 QRectF Home::OnlineRect() const {
@@ -633,7 +639,8 @@ QRectF Home::DiscordRect() const {
     const qreal margin = std::max(32.0, width() * 0.04);
     const qreal w = width() < 640 ? 54 : 150; // Just the bubble on a very narrow window.
     const qreal h = 44;
-    return QRectF(width() - margin - chrome_width - w, (HeaderHeight - h) / 2 + 4, w, h);
+    // Level with the middle of the user's picture.
+    return QRectF(width() - margin - chrome_width - w, UserRect().center().y() - h / 2, w, h);
 }
 
 QRectF Home::BarButtonRect(int button) const {
@@ -1177,7 +1184,7 @@ void Home::mouseMoveEvent(QMouseEvent* event) {
     } else if (DiscordRect().contains(pos)) {
         top_selected = 1;
         SetZone(Zone::Top);
-    } else if (UserRect().contains(pos)) {
+    } else if (UserRect().united(UserNameRect()).contains(pos)) {
         top_selected = 0;
         SetZone(Zone::Top);
     } else {
@@ -1212,7 +1219,7 @@ void Home::mousePressEvent(QMouseEvent* event) {
     } else if (DiscordRect().contains(pos)) {
         Sounds::Click();
         emit DiscordRequested();
-    } else if (UserRect().contains(pos)) {
+    } else if (UserRect().united(UserNameRect()).contains(pos)) {
         Sounds::Click();
         top_selected = 0;
         SetZone(Zone::Top);
@@ -1466,12 +1473,30 @@ void Home::paintEvent(QPaintEvent*) {
                        tr("%n online", "", online));
         }
 
-        const QRectF logo(user.right() + 16, (HeaderHeight - 26) / 2.0 + 4, 26, 26);
-        p.drawPixmap(logo.toRect(), QIcon(QStringLiteral(":/img/lichii.ico"))
-                                        .pixmap(QSize(26, 26), devicePixelRatioF()));
+        // The user's name under the picture.
+        if (auto& manager = QtCommon::system->GetProfileManager(); manager.GetUserCount() > 0) {
+            const auto index = std::clamp<std::size_t>(
+                static_cast<std::size_t>(Settings::values.current_user.GetValue()), 0,
+                manager.GetUserCount() - 1);
+            if (const auto uuid = manager.GetUser(index)) {
+                const QRectF name = UserNameRect();
+                p.setPen(user_focus ? Theme::Ink() : Theme::InkSoft());
+                p.setFont(Spotlight::Font(13, 650));
+                p.drawText(name, Qt::AlignCenter,
+                           p.fontMetrics().elidedText(Users::Name(manager, *uuid), Qt::ElideRight,
+                                                      static_cast<int>(name.width())));
+            }
+        }
+
+        const qreal logo_size = 36;
+        const QRectF logo(UserNameRect().right() + 14, user.center().y() - logo_size / 2,
+                          logo_size, logo_size);
+        p.drawPixmap(logo.toRect(),
+                     QIcon(QStringLiteral(":/img/lichii.ico"))
+                         .pixmap(QSize(int(logo_size), int(logo_size)), devicePixelRatioF()));
         p.setPen(Theme::Ink());
-        p.setFont(Spotlight::DisplayFont(18));
-        p.drawText(QRectF(logo.right() + 10, logo.top() - 8, 200, 42),
+        p.setFont(Spotlight::DisplayFont(24));
+        p.drawText(QRectF(logo.right() + 12, logo.center().y() - 24, 240, 48),
                    Qt::AlignLeft | Qt::AlignVCenter, tr("Lichii"));
 
         const QRectF discord = DiscordRect();
