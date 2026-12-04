@@ -75,14 +75,14 @@ std::vector<char> Synthesise(std::initializer_list<Note> notes, double length) {
 }
 
 const std::vector<char>& HoverSound() {
-    static const auto wav = Synthesise({{1760, 0.0, 0.045, 0.16}, {3520, 0.0, 0.02, 0.04}}, 0.05);
+    static const auto wav = Synthesise({{3135.96, 0.0, 0.032, 0.06}, {6271.9, 0.0, 0.012, 0.012}}, 0.036);
     return wav;
 }
 
 const std::vector<char>& ClickSound() {
     static const auto wav =
-        Synthesise({{880, 0.0, 0.07, 0.26}, {1318.5, 0.045, 0.09, 0.24}, {2637, 0.045, 0.04, 0.05}},
-                   0.14);
+        Synthesise({{1760, 0.0, 0.05, 0.1}, {2637, 0.035, 0.07, 0.09}, {5274, 0.035, 0.025, 0.015}},
+                   0.11);
     return wav;
 }
 

@@ -17,6 +17,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QRadialGradient>
 #include <QRandomGenerator>
 #include <QScopeGuard>
 #include <QSet>
@@ -30,6 +31,7 @@
 #include "lichii/channel/home.h"
 #include "lichii/channel/order.h"
 #include "lichii/channel/sounds.h"
+#include "lichii/game/artwork_image.h"
 #include "lichii/game/game_list.h"
 #include "lichii/spotlight/hero_art.h"
 #include "lichii/spotlight/theme.h"
@@ -43,7 +45,7 @@ namespace {
 
 constexpr int HeaderHeight = 76;
 constexpr int BarHeight = 112;
-constexpr int Gap = 24;
+constexpr int Gap = 20;
 constexpr int ArrowSize = 56;
 
 QPixmap DecorationOf(const QStandardItem* item) {
@@ -71,7 +73,8 @@ void CollectGames(const QStandardItem* parent, QList<Tile>& out, QSet<QString>& 
             }
             seen.insert(path);
             out.append({path, item->data(GameListItemPath::ProgramIdRole).toULongLong(),
-                        item->data(GameListItemPath::TitleRole).toString(), DecorationOf(item)});
+                        item->data(GameListItemPath::TitleRole).toString(), DecorationOf(item),
+                        item->data(GameListItemPath::HasIconRole).toBool()});
         } else if (item->hasChildren()) {
             CollectGames(item, out, seen);
         }
@@ -83,37 +86,84 @@ QString PathKey(const QString& path) {
     return QDir::cleanPath(QDir::fromNativeSeparators(path)).toCaseFolded();
 }
 
-// Draws a game's picture into rect: its wide art when known, else its icon on a tinted panel.
+// A soft, blurred wash of a game's icon, behind the icon on its tile.
+QImage SoftBackdrop(const QPixmap& icon) {
+    static QHash<qint64, QImage> cache;
+    if (const auto it = cache.constFind(icon.cacheKey()); it != cache.cend()) {
+        return *it;
+    }
+    QImage wash = icon.toImage()
+                      .scaled(8, 8, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                      .scaled(96, 72, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    if (cache.size() > 512) {
+        cache.clear();
+    }
+    cache.insert(icon.cacheKey(), wash);
+    return wash;
+}
+
+void PaintCover(QPainter& p, const QRectF& rect, const QImage& image) {
+    const QSizeF scaled = QSizeF(image.size()).scaled(rect.size(), Qt::KeepAspectRatioByExpanding);
+    const QRectF target(rect.center().x() - scaled.width() / 2,
+                        rect.center().y() - scaled.height() / 2, scaled.width(), scaled.height());
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.drawImage(target, image);
+}
+
+// Draws a game's tile picture into rect: the same icon the Lichii library shows, on a blurred wash
+// of itself; the paused frame of a suspended game instead when given.
 void PaintTileArt(QPainter& p, const QRectF& rect, const Tile& tile, qreal radius,
                   const QImage& override_frame = {}) {
     p.save();
     QPainterPath clip;
     clip.addRoundedRect(rect, radius, radius);
     p.setClipPath(clip, Qt::IntersectClip);
-    const QImage art = override_frame.isNull() ? Spotlight::HeroArt::Instance().Image(tile.program_id)
-                                               : override_frame;
-    if (!art.isNull()) {
-        const QSizeF scaled = QSizeF(art.size()).scaled(rect.size(), Qt::KeepAspectRatioByExpanding);
-        const QRectF target(rect.center().x() - scaled.width() / 2,
-                            rect.center().y() - scaled.height() / 2, scaled.width(),
-                            scaled.height());
-        p.setRenderHint(QPainter::SmoothPixmapTransform);
-        p.drawImage(target, art);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    if (!override_frame.isNull()) {
+        PaintCover(p, rect, override_frame);
+    } else if (tile.has_icon && !tile.icon.isNull()) {
+        p.drawImage(rect, SoftBackdrop(tile.icon));
+        p.fillRect(rect, QColor(0, 0, 0, Theme::Light() ? 40 : 80));
+        const qreal side = std::min(rect.height(), rect.width()) * 0.84;
+        const QRectF icon(rect.center().x() - side / 2, rect.center().y() - side / 2, side, side);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 0, 0, 70));
+        p.drawRoundedRect(icon.translated(0, side * 0.025), side * 0.1, side * 0.1);
+        ArtworkImage::PaintIcon(p, icon, tile.icon, side * 0.1);
+    } else {
+        ArtworkImage::PaintMissingArt(p, rect, radius);
+        p.setPen(Theme::InkSoft());
+        p.setFont(Spotlight::Font(13, 650));
+        p.drawText(rect.adjusted(10, 10, -10, -10), Qt::AlignCenter | Qt::TextWordWrap, tile.title);
+    }
+    p.restore();
+}
+
+// Draws a game's banner picture: the wide art the Lichii home shows behind a game, painted the
+// same way; its icon on a tint when it has none.
+void PaintBannerArt(QPainter& p, const QRectF& rect, const Tile& tile, const QImage& frame) {
+    p.save();
+    p.setClipRect(rect, Qt::IntersectClip);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    const QImage art = Spotlight::HeroArt::Instance().Image(tile.program_id);
+    if (!frame.isNull()) {
+        PaintCover(p, rect, frame);
+    } else if (!art.isNull()) {
+        p.fillRect(rect, Theme::BackdropLow());
+        Spotlight::HeroArt::Paint(p, rect, art);
     } else {
         QColor tint = Spotlight::HeroArt::Tint(tile.icon);
         tint.setAlpha(255);
         QLinearGradient wash(rect.topLeft(), rect.bottomRight());
-        wash.setColorAt(0.0, tint.lighter(150));
-        wash.setColorAt(1.0, tint.darker(160));
+        wash.setColorAt(0.0, tint.lighter(140));
+        wash.setColorAt(1.0, tint.darker(170));
         p.fillRect(rect, wash);
         if (!tile.icon.isNull()) {
-            const qreal side = std::min(rect.height() * 0.72, rect.width() * 0.5);
-            const QRectF icon(rect.center().x() - side / 2, rect.center().y() - side / 2, side, side);
-            QPainterPath round;
-            round.addRoundedRect(icon, side * 0.12, side * 0.12);
-            p.setClipPath(round, Qt::IntersectClip);
-            p.setRenderHint(QPainter::SmoothPixmapTransform);
-            p.drawPixmap(icon, tile.icon, QRectF(tile.icon.rect()));
+            const qreal side = rect.height() * 0.62;
+            ArtworkImage::PaintIcon(p,
+                                    QRectF(rect.center().x() - side / 2,
+                                           rect.center().y() - side / 2, side, side),
+                                    tile.icon, side * 0.1);
         }
     }
     p.restore();
@@ -379,9 +429,8 @@ void Home::SetSuspended(const QString& path, const QImage& frame) {
 }
 
 Grid::Shape Home::Shape() const {
-    const QRectF area = GridArea();
-    return Grid::ShapeFor(static_cast<int>(area.width()), static_cast<int>(area.height()), 220,
-                          Gap);
+    // Always five tiles across and three down, like a wall of TV channels.
+    return {5, 3};
 }
 
 int Home::PageCount() const {
@@ -402,7 +451,7 @@ QRectF Home::TileRect(int slot) const {
     const auto shape = Shape();
     const QRectF area = GridArea();
     const qreal tile_w = (area.width() - Gap * (shape.columns - 1)) / shape.columns;
-    const qreal tile_h = std::min(tile_w * 9 / 16,
+    const qreal tile_h = std::min(tile_w * 3 / 4,
                                   (area.height() - Gap * (shape.rows - 1)) / shape.rows);
     const qreal used_h = tile_h * shape.rows + Gap * (shape.rows - 1);
     const qreal top = area.top() + (area.height() - used_h) / 2;
@@ -671,7 +720,12 @@ void Home::OpenBanner(int index) {
                       .arg(QString::fromStdString(
                           PlayTime::PlayTimeManager::GetReadablePlayTime(seconds)))
                 : QString{};
-    banner = new Banner(tile, suspended, suspended ? suspended_frame : QImage{}, played, this);
+    // The banner grows out of the tile it opens from, if that tile is on screen.
+    QRectF from;
+    if (index / Grid::PageSize(Shape()) == page) {
+        from = TileRect(index % Grid::PageSize(Shape()));
+    }
+    banner = new Banner(tile, suspended, suspended ? suspended_frame : QImage{}, played, from, this);
     banner->setGeometry(rect());
     const QString path = tile.path;
     const u64 id = tile.program_id;
@@ -1193,44 +1247,72 @@ void Home::paintEvent(QPaintEvent*) {
 // ----- Banner -----
 
 Banner::Banner(const Tile& tile_, bool suspended_, const QImage& frame_, const QString& playtime,
-               QWidget* parent)
+               const QRectF& from_, QWidget* parent)
     : QWidget(parent), tile(tile_), suspended(suspended_), frame(frame_),
-      playtime_text(playtime) {
+      playtime_text(playtime), from(from_) {
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     intro.setStartValue(0.0);
     intro.setEndValue(1.0);
-    intro.setDuration(260);
+    intro.setDuration(380);
     intro.setEasingCurve(QEasingCurve::OutCubic);
     connect(&intro, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
     intro.start();
-    // A slow drift of the art gives the banner its gentle motion.
+    // A slow drift of the art and the refresh band rolling down the screen.
     drift.setStartValue(0.0);
     drift.setEndValue(1.0);
     drift.setDuration(16000);
     drift.setLoopCount(-1);
     connect(&drift, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
     drift.start();
+    age.start();
     connect(&Spotlight::HeroArt::Instance(), &Spotlight::HeroArt::Ready, this,
             qOverload<>(&QWidget::update));
+    const auto buttons = Buttons();
+    selected = static_cast<int>(buttons.indexOf(Button::Play));
 }
 
 QList<Banner::Button> Banner::Buttons() const {
+    // Left to right as they sit on the shelf: Menu on the left, Start on the right.
     if (suspended) {
-        return {Button::Play, Button::Close, Button::Settings, Button::Back};
+        return {Button::Back, Button::Settings, Button::Close, Button::Play};
     }
-    return {Button::Play, Button::Settings, Button::Back};
+    return {Button::Back, Button::Settings, Button::Play};
+}
+
+QRectF Banner::ScreenRect() const {
+    const qreal margin = std::max(48.0, width() * 0.08);
+    return QRectF(margin, 40, width() - 2 * margin, height() * 0.6);
 }
 
 QRectF Banner::ButtonRect(int index) const {
-    const auto count = Buttons().size();
-    const qreal w = std::clamp(width() * 0.16, 150.0, 260.0);
-    const qreal h = 68;
-    const qreal gap = 20;
-    const qreal total = w * count + gap * (count - 1);
-    const qreal left = (width() - total) / 2;
-    return QRectF(left + index * (w + gap), height() - h - std::max(48.0, height() * 0.08), w, h);
+    const auto buttons = Buttons();
+    if (index < 0 || index >= buttons.size()) {
+        return {};
+    }
+    const qreal margin = std::max(48.0, width() * 0.08);
+    const qreal big_w = std::clamp(width() * 0.2, 200.0, 340.0);
+    const qreal big_h = 80;
+    const qreal y = height() - big_h - std::max(30.0, height() * 0.045);
+    switch (buttons[index]) {
+    case Button::Back:
+        return QRectF(margin, y, big_w, big_h);
+    case Button::Play:
+        return QRectF(width() - margin - big_w, y, big_w, big_h);
+    case Button::Settings:
+    case Button::Close: {
+        // The smaller buttons share the middle of the shelf.
+        const int small = suspended ? 2 : 1;
+        const int at = buttons[index] == Button::Settings ? 0 : 1;
+        const qreal w = std::clamp(width() * 0.13, 150.0, 230.0);
+        const qreal h = 60;
+        const qreal gap = 18;
+        const qreal total = w * small + gap * (small - 1);
+        return QRectF((width() - total) / 2 + at * (w + gap), y + (big_h - h) / 2, w, h);
+    }
+    }
+    return {};
 }
 
 int Banner::ButtonAt(QPoint position) const {
@@ -1298,6 +1380,9 @@ void Banner::keyPressEvent(QKeyEvent* event) {
         selected = std::min(count - 1, selected + 1);
         update();
         break;
+    case Qt::Key_Up:
+    case Qt::Key_Down:
+        break;
     case Qt::Key_Return:
     case Qt::Key_Enter:
     case Qt::Key_Space:
@@ -1305,6 +1390,7 @@ void Banner::keyPressEvent(QKeyEvent* event) {
         break;
     case Qt::Key_Escape:
     case Qt::Key_Backspace:
+        Sounds::Click();
         emit BackRequested();
         break;
     default:
@@ -1338,61 +1424,150 @@ void Banner::mousePressEvent(QMouseEvent* event) {
 void Banner::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    Theme::PaintBackdrop(p, rect());
     const qreal t = intro.state() == QAbstractAnimation::Running ? intro.currentValue().toReal() : 1.0;
     const qreal d = drift.currentValue().toReal();
+    const qint64 alive = age.elapsed();
     const QColor focus_color =
         focus_player >= 0 ? Theme::PlayerColor(focus_player) : Theme::Focus();
 
-    // The art panel: wide, rounded, sliding up into place, with a slow side-to-side drift.
-    const qreal margin = std::max(40.0, width() * 0.07);
-    QRectF art(margin, 48 + (1 - t) * 40, width() - 2 * margin, height() * 0.56);
-    p.setOpacity(t);
-    Theme::PaintGlass(p, art, 26, Theme::Glass(), suspended ? Theme::PlayerColor(0) : Theme::GlassEdge(),
-                      suspended ? 3 : 1.5);
-    const qreal sway = std::sin(d * 2 * std::numbers::pi) * art.width() * 0.015;
-    p.save();
-    QPainterPath clip;
-    clip.addRoundedRect(art.adjusted(10, 10, -10, -10), 18, 18);
-    p.setClipPath(clip);
-    const QRectF inner = art.adjusted(10, 10, -10, -10);
-    PaintTileArt(p, inner.adjusted(-30 + sway, 0, 30 + sway, 0), tile, 0, frame);
-    p.restore();
+    // The room: the Channel backdrop, a little darker, so the set stands out.
+    Theme::PaintBackdrop(p, rect());
+    p.fillRect(rect(), QColor(0, 0, 0, static_cast<int>((Theme::Light() ? 25 : 70) * t)));
 
-    // Title and playtime.
+    // The set grows out of the tile it was opened from.
+    const QRectF target = ScreenRect();
+    QRectF screen = target;
+    if (!from.isNull() && t < 1.0) {
+        const auto mix = [t](qreal a, qreal b) { return a + (b - a) * t; };
+        screen = QRectF(QPointF(mix(from.left(), target.left()), mix(from.top(), target.top())),
+                        QPointF(mix(from.right(), target.right()),
+                                mix(from.bottom(), target.bottom())));
+    }
+    const qreal radius = 26 * std::max(0.4, t);
+    const qreal bezel = 16 * std::max(0.3, t);
+
+    // Bezel: a dark glossy frame with a light rim, like the front of a television.
+    const QRectF frame_rect = screen.adjusted(-bezel, -bezel, bezel, bezel);
+    {
+        QPainterPath body;
+        body.addRoundedRect(frame_rect, radius + bezel * 0.6, radius + bezel * 0.6);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 0, 0, 60));
+        p.drawPath(body.translated(0, 8));
+        QLinearGradient shell(frame_rect.topLeft(), frame_rect.bottomLeft());
+        shell.setColorAt(0.0, Theme::Light() ? QColor(0xf4, 0xf6, 0xf9) : QColor(0x3a, 0x3e, 0x48));
+        shell.setColorAt(1.0, Theme::Light() ? QColor(0xc9, 0xcf, 0xd8) : QColor(0x1a, 0x1c, 0x22));
+        p.fillPath(body, shell);
+        p.setPen(QPen(Theme::GlassEdge(), 1.5));
+        p.drawPath(body);
+    }
+
+    // The picture, with a slow side-to-side drift.
+    QPainterPath glass;
+    glass.addRoundedRect(screen, radius, radius);
+    p.save();
+    p.setClipPath(glass);
+    p.fillRect(screen, Qt::black);
+    const qreal sway = std::sin(d * 2 * std::numbers::pi) * screen.width() * 0.012;
+    PaintBannerArt(p, screen.adjusted(-24 + sway, 0, 24 + sway, 0), tile, frame);
+
+    // Scanlines.
+    p.setPen(QPen(QColor(0, 0, 0, 34), 1));
+    for (qreal y = screen.top() + 1; y < screen.bottom(); y += 3) {
+        p.drawLine(QPointF(screen.left(), y), QPointF(screen.right(), y));
+    }
+    // A faint brighter band rolls down the screen now and then.
+    {
+        const qreal band_y = screen.top() - screen.height() * 0.3 + std::fmod(d * 3, 1.0) *
+                                                                       screen.height() * 1.6;
+        QLinearGradient band(QPointF(0, band_y - 40), QPointF(0, band_y + 40));
+        band.setColorAt(0.0, QColor(255, 255, 255, 0));
+        band.setColorAt(0.5, QColor(255, 255, 255, 16));
+        band.setColorAt(1.0, QColor(255, 255, 255, 0));
+        p.fillRect(QRectF(screen.left(), band_y - 40, screen.width(), 80), band);
+    }
+    // Darker corners, like a curved tube.
+    {
+        QRadialGradient vignette(screen.center(), std::hypot(screen.width(), screen.height()) / 2);
+        vignette.setColorAt(0.0, QColor(0, 0, 0, 0));
+        vignette.setColorAt(0.65, QColor(0, 0, 0, 0));
+        vignette.setColorAt(1.0, QColor(0, 0, 0, 150));
+        p.fillRect(screen, vignette);
+    }
+    // A burst of static as the channel tunes in.
+    if (alive < 420) {
+        const qreal fade = 1.0 - alive / 420.0;
+        auto* random = QRandomGenerator::global();
+        p.setPen(Qt::NoPen);
+        const int specks = static_cast<int>(screen.width() * screen.height() / 140 * fade);
+        for (int i = 0; i < specks; ++i) {
+            const int grey = random->bounded(256);
+            p.setBrush(QColor(grey, grey, grey, static_cast<int>(200 * fade)));
+            p.drawRect(QRectF(screen.left() + random->bounded(screen.width()),
+                              screen.top() + random->bounded(screen.height()), 3, 2));
+        }
+        update();
+    }
+    // Reflection on the glass.
+    {
+        QLinearGradient shine(screen.topLeft(), screen.center());
+        shine.setColorAt(0.0, QColor(255, 255, 255, 34));
+        shine.setColorAt(1.0, QColor(255, 255, 255, 0));
+        p.fillRect(screen, shine);
+    }
+    p.restore();
+    p.setPen(QPen(QColor(0, 0, 0, 90), 2));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(glass);
+
+    p.setOpacity(t);
+    // Title and playtime under the set.
+    const qreal margin = std::max(48.0, width() * 0.08);
     p.setPen(Theme::Ink());
-    p.setFont(Spotlight::Font(34, 750));
-    const QRectF title(margin, art.bottom() + 20, width() - 2 * margin, 48);
+    p.setFont(Spotlight::Font(32, 750));
+    const QRectF title(margin, target.bottom() + bezel + 14, width() - 2 * margin, 46);
     p.drawText(title, Qt::AlignHCenter | Qt::AlignVCenter,
                p.fontMetrics().elidedText(tile.title, Qt::ElideRight, static_cast<int>(title.width())));
     QString detail = playtime_text;
     if (suspended) {
-        detail = detail.isEmpty() ? tr("Suspended") : tr("Suspended Â· %1").arg(detail);
+        detail = detail.isEmpty() ? tr("Suspended") : tr("Suspended · %1").arg(detail);
     }
     if (!detail.isEmpty()) {
         p.setPen(Theme::InkSoft());
         p.setFont(Spotlight::Font(16, 600));
-        p.drawText(QRectF(margin, title.bottom() + 2, width() - 2 * margin, 28), Qt::AlignCenter,
+        p.drawText(QRectF(margin, title.bottom(), width() - 2 * margin, 26), Qt::AlignCenter,
                    detail);
     }
 
-    // Buttons.
+    // The shelf the buttons sit on, curved like the home screen's bar.
+    {
+        const qreal top = ButtonRect(0).top() - 26;
+        const QRectF shelf_rect(0, top, width(), height() - top);
+        QPainterPath shelf;
+        shelf.moveTo(shelf_rect.left(), shelf_rect.top() + 20);
+        shelf.cubicTo(width() * 0.3, shelf_rect.top() + 20, width() * 0.35, shelf_rect.top(),
+                      width() / 2.0, shelf_rect.top());
+        shelf.cubicTo(width() * 0.65, shelf_rect.top(), width() * 0.7, shelf_rect.top() + 20,
+                      shelf_rect.right(), shelf_rect.top() + 20);
+        shelf.lineTo(shelf_rect.bottomRight());
+        shelf.lineTo(shelf_rect.bottomLeft());
+        shelf.closeSubpath();
+        p.fillPath(shelf, Theme::Glass());
+        p.setPen(QPen(Theme::GlassEdge(), 1.5));
+        p.drawPath(shelf);
+    }
+
     const auto buttons = Buttons();
     for (int i = 0; i < buttons.size(); ++i) {
         const QRectF r = ButtonRect(i);
         const bool focus = i == selected;
-        const bool primary = buttons[i] == Button::Play;
-        QColor fill = Theme::Glass();
-        if (primary) {
-            fill = Theme::Highlight();
-            fill.setAlpha(focus ? 255 : 210);
-        }
-        Theme::PaintGlass(p, r, r.height() / 2, fill, focus ? focus_color : Theme::GlassEdge(),
-                          focus ? 4.0 : 1.5);
+        const bool big = buttons[i] == Button::Play || buttons[i] == Button::Back;
+        Theme::PaintGlass(p, r, r.height() / 2, Theme::Glass(),
+                          focus ? focus_color : Theme::GlassEdge(), focus ? 4.0 : 1.5);
         QString label;
         switch (buttons[i]) {
         case Button::Play:
-            label = suspended ? tr("Resume") : tr("Play");
+            label = suspended ? tr("Resume") : tr("Start");
             break;
         case Button::Close:
             label = tr("Close game");
@@ -1401,11 +1576,12 @@ void Banner::paintEvent(QPaintEvent*) {
             label = tr("Settings");
             break;
         case Button::Back:
-            label = tr("Back");
+            label = tr("Menu");
             break;
         }
-        p.setPen(primary ? QColor(Qt::white) : Theme::Ink());
-        p.setFont(Spotlight::Font(18, 700));
+        p.setPen(buttons[i] == Button::Play ? Theme::Highlight().darker(Theme::Light() ? 130 : 100)
+                                            : Theme::Ink());
+        p.setFont(Spotlight::Font(big ? 22 : 16, 750));
         p.drawText(r, Qt::AlignCenter, label);
     }
     p.setOpacity(1.0);

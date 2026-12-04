@@ -43,6 +43,7 @@ struct Tile {
     u64 program_id = 0;
     QString title;
     QPixmap icon;
+    bool has_icon = false;
 };
 
 // A rare, short TV-style effect on one tile. Every tile keeps its own schedule so they never sync.
@@ -173,13 +174,15 @@ private:
     qint64 last_focus_key = -1;
 };
 
-// The full-page preview of one game: art, title, playtime and Play / Settings / Back.
+// The page of one game, shown like a channel on a television set: its art on the screen, the
+// title below, and Menu / Settings / Start on a shelf.
 class Banner final : public QWidget {
     Q_OBJECT
 
 public:
+    // from: the tile the banner grows out of, in the parent's coordinates; null for none.
     Banner(const Tile& tile, bool suspended, const QImage& frame, const QString& playtime,
-           QWidget* parent);
+           const QRectF& from, QWidget* parent);
 
     int ButtonAt(QPoint position) const;
 
@@ -201,12 +204,15 @@ private:
     enum class Button { Play, Close, Settings, Back };
     QList<Button> Buttons() const;
     QRectF ButtonRect(int index) const;
+    QRectF ScreenRect() const;
     void Press(int index);
 
     Tile tile;
     bool suspended;
     QImage frame;
     QString playtime_text;
+    QRectF from;
+    QElapsedTimer age;
     int selected = 0;
     int focus_player = -1;
     QVariantAnimation intro;
