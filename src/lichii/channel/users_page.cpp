@@ -14,8 +14,11 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPushButton>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include "common/fs/path_util.h"
+#include "common/nextendo.h"
 #include "common/settings.h"
 #include "common/string_util.h"
 #include "core/hle/service/acc/profile_manager.h"
@@ -31,17 +34,15 @@ namespace Channel {
 namespace Users {
 
 namespace {
-
 constexpr int ImageSize = 256;
+} // namespace
 
-QString AvatarPath(const Common::UUID& uuid) {
+QString AvatarFile(const Common::UUID& uuid) {
     const auto path =
         Common::FS::GetEdenPath(Common::FS::EdenPath::NANDDir) /
         fmt::format("system/save/8000000000000010/su/avators/{}.jpg", uuid.FormattedString());
     return QString::fromStdString(Common::FS::PathToUTF8String(path));
 }
-
-} // namespace
 
 QImage DefaultAvatar(int size) {
     QImage image(size, size, QImage::Format_RGB32);
@@ -61,7 +62,7 @@ QImage DefaultAvatar(int size) {
 }
 
 QImage Avatar(const Common::UUID& uuid, int size) {
-    QImage image(AvatarPath(uuid));
+    QImage image(AvatarFile(uuid));
     if (image.isNull()) {
         return DefaultAvatar(size);
     }
@@ -78,7 +79,7 @@ bool SaveAvatar(const Common::UUID& uuid, const QImage& source) {
         source.copy((source.width() - side) / 2, (source.height() - side) / 2, side, side)
             .scaled(ImageSize, ImageSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
             .convertToFormat(QImage::Format_RGB32);
-    const QString path = AvatarPath(uuid);
+    const QString path = AvatarFile(uuid);
     if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
         return false;
     }
@@ -90,7 +91,7 @@ bool SaveAvatar(const Common::UUID& uuid, const QImage& source) {
 
 void EnsureAvatars(Service::Account::ProfileManager& manager) {
     for (std::size_t i = 0; i < manager.GetUserCount(); ++i) {
-        if (const auto uuid = manager.GetUser(i); uuid && !QFile::exists(AvatarPath(*uuid))) {
+        if (const auto uuid = manager.GetUser(i); uuid && !QFile::exists(AvatarFile(*uuid))) {
             SaveAvatar(*uuid, DefaultAvatar(ImageSize));
         }
     }
@@ -245,6 +246,9 @@ void UsersPage::RunAction(int index) {
     case Action::Name:
         ChangeName();
         break;
+    case Action::Delete:
+        DeleteUser();
+        break;
     case Action::Done:
         Sounds::Click();
         emit Closed();
@@ -294,6 +298,54 @@ void UsersPage::ChangeName() {
         emit Changed();
         update();
     }
+}
+
+void UsersPage::DeleteUser() {
+    if (!editable || IsAddCard(selected) || UserCount() <= 1) {
+        return;
+    }
+    const auto uuid = manager.GetUser(static_cast<std::size_t>(selected));
+    if (!uuid) {
+        return;
+    }
+    QMessageBox box(QMessageBox::Warning, tr("Delete user"),
+                    tr("Delete %1?").arg(Users::Name(manager, *uuid)), QMessageBox::NoButton, this);
+    box.setInformativeText(
+        tr("Every game save of this user is deleted from this PC. This cannot be undone."));
+    QPushButton* remove = box.addButton(tr("Delete user"), QMessageBox::DestructiveRole);
+    QPushButton* cancel = box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(cancel);
+    box.setEscapeButton(cancel);
+    box.exec();
+    if (box.clickedButton() != remove) {
+        return;
+    }
+    // As Settings > Profiles deletes a profile: sign it out of Nextendo, then remove it.
+    const auto account = Common::Nextendo::LoadAccount(*uuid);
+    const int index = selected;
+    if (!manager.RemoveProfileAtIndex(static_cast<std::size_t>(index))) {
+        return;
+    }
+    if (account && !account->refresh_token.empty()) {
+        void(QtConcurrent::run([client_id = Settings::values.nextendo_client_id.GetValue(),
+                                token = account->refresh_token] {
+            Common::Nextendo::RevokeToken(client_id, token);
+        }));
+    }
+    manager.WriteUserSaveFile();
+    manager.ResetUserSaveFile();
+    QFile::remove(Users::AvatarFile(*uuid));
+    // The current user stays the same person when one before it goes.
+    const int current = static_cast<int>(Settings::values.current_user.GetValue());
+    if (current == index) {
+        Settings::values.current_user = 0;
+    } else if (current > index) {
+        Settings::values.current_user = current - 1;
+    }
+    selected = std::clamp(selected, 0, std::max(0, UserCount() - 1));
+    action = -1;
+    emit Changed();
+    update();
 }
 
 bool UsersPage::event(QEvent* event) {
@@ -467,7 +519,9 @@ void UsersPage::paintEvent(QPaintEvent*) {
         const QRectF r = ActionRect(i);
         const bool focus = i == action;
         const bool hovered = !focus && i == hover_action;
-        const bool enabled = static_cast<Action>(i) == Action::Done || (editable && on_user);
+        const bool enabled =
+            static_cast<Action>(i) == Action::Done ||
+            (editable && on_user && (static_cast<Action>(i) != Action::Delete || UserCount() > 1));
         QColor edge = focus ? focus_color : Theme::GlassEdge();
         if (hovered) {
             edge = focus_color;
@@ -482,6 +536,9 @@ void UsersPage::paintEvent(QPaintEvent*) {
             break;
         case Action::Name:
             label = tr("Change name");
+            break;
+        case Action::Delete:
+            label = tr("Delete user");
             break;
         case Action::Done:
             label = tr("Done");

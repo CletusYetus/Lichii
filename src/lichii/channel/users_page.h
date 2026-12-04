@@ -19,6 +19,8 @@ namespace Channel {
 // The console's user profiles, as the Channel home shows them. Each user keeps its own saves.
 namespace Users {
 
+// Where a user's picture is kept.
+QString AvatarFile(const Common::UUID& uuid);
 // The picture games and menus show for a user: its saved image, else the grey default.
 QImage Avatar(const Common::UUID& uuid, int size);
 // The default picture: a greyed-out head and shoulders on a light grey square.
@@ -60,7 +62,7 @@ protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
-    enum class Action { Picture, Name, Done, Count };
+    enum class Action { Picture, Name, Delete, Done, Count };
 
     int UserCount() const;
     // Cards: one per user, then "Add user" while there's room.
@@ -74,6 +76,8 @@ private:
     void RunAction(int action);
     void ChangePicture();
     void ChangeName();
+    // Asks first; never the last user.
+    void DeleteUser();
 
     Service::Account::ProfileManager& manager;
     bool editable = true;
