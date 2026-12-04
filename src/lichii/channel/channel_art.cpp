@@ -87,12 +87,33 @@ bool CopyTo(const QString& stem, const std::array<const char*, N>& suffixes,
     }
     const QString target = stem + QLatin1Char('.') + suffix;
     const QString temporary = target + QStringLiteral(".part");
+    const QString backup = target + QStringLiteral(".old");
     QFile::remove(temporary);
     if (!QFile::copy(source, temporary)) {
         return false;
     }
-    RemoveAll(stem, suffixes);
-    return QFile::rename(temporary, target);
+    // The earlier file with the same suffix moves aside, and comes back if the rename fails.
+    QFile::remove(backup);
+    const bool had_target = QFile::exists(target);
+    if (had_target && !QFile::rename(target, backup)) {
+        QFile::remove(temporary);
+        return false;
+    }
+    if (!QFile::rename(temporary, target)) {
+        if (had_target) {
+            QFile::rename(backup, target);
+        }
+        QFile::remove(temporary);
+        return false;
+    }
+    QFile::remove(backup);
+    // Copies under the other suffixes go only now that the new file is in place.
+    for (const char* other : suffixes) {
+        if (suffix != QLatin1String(other)) {
+            QFile::remove(stem + QLatin1Char('.') + QLatin1String(other));
+        }
+    }
+    return true;
 }
 
 } // namespace
@@ -102,15 +123,22 @@ QImage Load(const QString& path, QSize fit) {
     reader.setAutoTransform(true);
     reader.setDecideFormatFromContent(true);
     const QSize size = reader.size();
+    bool bounded = false;
     if (size.isValid() && fit.isValid() &&
         (size.width() > fit.width() || size.height() > fit.height())) {
         reader.setScaledSize(size.scaled(fit, Qt::KeepAspectRatio).expandedTo(QSize(1, 1)));
+        bounded = true;
     }
-    // Very large pictures are fine: they are scaled down as they are read.
+    // Very large pictures are fine when they are scaled down as they are read. A picture whose
+    // size isn't known up front keeps Qt's usual allocation limit.
     const int limit = QImageReader::allocationLimit();
-    QImageReader::setAllocationLimit(0);
+    if (bounded) {
+        QImageReader::setAllocationLimit(0);
+    }
     QImage image = reader.read();
-    QImageReader::setAllocationLimit(limit);
+    if (bounded) {
+        QImageReader::setAllocationLimit(limit);
+    }
     if (!image.isNull() && fit.isValid() &&
         (image.width() > fit.width() || image.height() > fit.height())) {
         image = image.scaled(fit, Qt::KeepAspectRatio, Qt::SmoothTransformation);
@@ -208,6 +236,16 @@ QString FontFamily() {
 }
 
 bool SetFont(const QString& source) {
+    // A file Qt can't read as a font never replaces the one in use.
+    const int test_id = QFontDatabase::addApplicationFont(source);
+    if (test_id < 0) {
+        return false;
+    }
+    const bool usable = !QFontDatabase::applicationFontFamilies(test_id).isEmpty();
+    QFontDatabase::removeApplicationFont(test_id);
+    if (!usable) {
+        return false;
+    }
     UnloadFont();
     const bool copied = CopyTo(Folder() + QStringLiteral("/font"), FontSuffixes, source);
     if (!copied) {

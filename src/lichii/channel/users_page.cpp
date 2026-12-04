@@ -448,8 +448,15 @@ void UsersPage::DeleteUser() {
     } else if (current > index) {
         Settings::values.current_user = current - 1;
     }
-    manager.WriteUserSaveFile();
-    manager.ResetUserSaveFile();
+    // Reloaded from profiles.dat only once that file holds the deletion; otherwise the users in
+    // memory are the true list, so they stay.
+    if (manager.WriteUserSaveFile()) {
+        manager.ResetUserSaveFile();
+    } else {
+        QMessageBox::warning(this, tr("Users not saved"),
+                             tr("The user list couldn't be saved. The change lasts until Lichii "
+                                "closes."));
+    }
     QFile::remove(Users::AvatarFile(*uuid));
     selected = std::clamp(selected, 0, std::max(0, UserCount() - 1));
     action = -1;

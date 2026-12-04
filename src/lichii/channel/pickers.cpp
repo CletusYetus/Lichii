@@ -19,6 +19,7 @@
 #include <QPainterPath>
 #include <QStandardPaths>
 #include <QWheelEvent>
+#include <QTextBoundaryFinder>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include "lichii/channel/canvas.h"
@@ -41,14 +42,16 @@ constexpr int BottomKeys = 4;
 constexpr qreal KeySize = 96;
 constexpr qreal KeyGap = 12;
 
-// Removes the last character, both halves of it when it is outside the basic plane (emoji).
+// Removes the last character as people see it: a whole emoji, with its skin tone or joined
+// parts, as well as a plain letter.
 void ChopCharacter(QString& text) {
-    const qsizetype size = text.size();
-    if (size >= 2 && text.at(size - 1).isLowSurrogate() && text.at(size - 2).isHighSurrogate()) {
-        text.chop(2);
-    } else {
-        text.chop(1);
+    if (text.isEmpty()) {
+        return;
     }
+    QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, text);
+    finder.toEnd();
+    const qsizetype start = finder.toPreviousBoundary();
+    text.truncate(start >= 0 ? start : text.size() - 1);
 }
 
 bool IsActivate(int key) {

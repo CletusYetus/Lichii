@@ -1492,7 +1492,10 @@ void Home::mouseMoveEvent(QMouseEvent* event) {
     }
     bool over = true;
     if (const int tile = TileAt(pos); tile >= 0) {
-        Select(tile);
+        // While the pad carries a tile, the d-pad moves `selected`: hovering must not change it.
+        if (!carrying) {
+            Select(tile);
+        }
     } else if (const int button = BarButtonAt(pos); button >= 0) {
         bar_selected = button;
         SetZone(Zone::Bar);

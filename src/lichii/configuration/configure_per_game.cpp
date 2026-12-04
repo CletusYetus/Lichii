@@ -86,6 +86,7 @@
 #include "lichii/configuration/iidb_artwork_dialog.h"
 #include "lichii/configuration/iidb_key_dialog.h"
 #include "lichii/channel/channel_art.h"
+#include "lichii/channel/music.h"
 #include "lichii/game/artwork_image.h"
 #include "lichii/mod_store/mod_store_install.h"
 #include "lichii/nup_dialogs.h"
@@ -1528,7 +1529,11 @@ void ConfigurePerGame::BuildArtworkPage(int category) {
         if (selected.isEmpty()) {
             return;
         }
-        if (!Channel::Art::SetMusic(title_id, selected)) {
+        // The playing track holds its file open; it starts again with the new one.
+        Channel::Music::Release();
+        const bool set = Channel::Art::SetMusic(title_id, selected);
+        Channel::Music::Refresh();
+        if (!set) {
             QMessageBox::warning(this, tr("Music not set"),
                                  tr("Select an MP3, WAV, WMA, M4A or AAC file."));
             return;
@@ -1536,7 +1541,9 @@ void ConfigurePerGame::BuildArtworkPage(int category) {
         update_music_name();
     });
     connect(remove_music, &QAbstractButton::clicked, this, [this, update_music_name] {
+        Channel::Music::Release();
         Channel::Art::ClearMusic(title_id);
+        Channel::Music::Refresh();
         update_music_name();
     });
 

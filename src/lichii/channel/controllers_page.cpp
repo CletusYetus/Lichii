@@ -484,7 +484,8 @@ std::string ControllersPage::DeviceOf(int player) {
     return device.Serialize();
 }
 
-bool ControllersPage::StartRumble(const std::string& device_params, qint64 duration) {
+bool ControllersPage::StartRumble(const std::string& device_params, qint64 duration,
+                                  bool must_vibrate) {
     const Common::ParamPackage source(device_params);
     Common::ParamPackage params;
     params.Set("engine", source.Get("engine", ""));
@@ -496,7 +497,8 @@ bool ControllersPage::StartRumble(const std::string& device_params, qint64 durat
     if (!rumble.device) {
         rumble.device = Common::Input::CreateOutputDevice(params);
     }
-    if (!rumble.device) {
+    // SDL accepts vibration on pads without a motor; asking the driver tests the pad once.
+    if (!rumble.device || (must_vibrate && !rumble.device->IsVibrationEnabled())) {
         rumbles.erase(key);
         return false;
     }
@@ -538,7 +540,7 @@ void ControllersPage::ToggleFind() {
         return;
     }
     // The search shows only once the controller really rumbles.
-    if (!StartRumble(device, -1)) {
+    if (!StartRumble(device, -1, true)) {
         return;
     }
     finding = device;
