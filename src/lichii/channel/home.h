@@ -30,6 +30,9 @@ class HIDCore;
 namespace PlayTime {
 class PlayTimeManager;
 }
+namespace Spotlight {
+class WindowDragBar;
+}
 
 namespace Channel {
 
@@ -48,7 +51,7 @@ struct Tile {
 
 // A rare, short TV-style effect on one tile. Every tile keeps its own schedule so they never sync.
 struct TileEffect {
-    enum class Kind { None, Wobble, Glitch, Static, Roll };
+    enum class Kind { None, Wobble, Glitch, Static, Roll, PowerCycle };
     Kind kind = Kind::None;
     qint64 start = 0;
     qint64 duration = 0;
@@ -137,6 +140,11 @@ private:
     bool HasOverlay() const;
     void TickEffects();
     void ForwardToDialog(Qt::Key key);
+    // Shows the drag strip and window buttons while the window is not full screen.
+    void UpdateWindowChrome();
+    // A narrow window: the bar drops the clock and shares its width between the buttons.
+    bool Compact() const;
+    void TickEffect(const QString& key, bool still, qint64 now, bool& any_active);
     // What has the focus, as one number; a change plays the hover sound.
     qint64 FocusKey() const;
     void NoteFocus();
@@ -172,6 +180,9 @@ private:
     QElapsedTimer effect_clock;
     bool was_animating = false;
     qint64 last_focus_key = -1;
+    Spotlight::WindowDragBar* drag_bar = nullptr;
+    Spotlight::WindowDragBar* controls_bar = nullptr;
+    int chrome_width = 0; // Width the window buttons take at the top right.
 };
 
 // The page of one game, shown like a channel on a television set: its art on the screen, the

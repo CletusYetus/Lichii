@@ -5161,7 +5161,11 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
         home_stack->setCurrentWidget(page);
         for (int i = 0; i < home_stack->count(); ++i) {
             // A hidden page stays disabled so its controller navigation can't act unseen.
-            home_stack->widget(i)->setEnabled(home_stack->widget(i) == page);
+            QWidget* widget = home_stack->widget(i);
+            widget->setEnabled(widget == page);
+            // Nor does it hold the window at its own minimum size: Channel shrinks further.
+            widget->setSizePolicy(widget == page ? QSizePolicy::Preferred : QSizePolicy::Ignored,
+                                  widget == page ? QSizePolicy::Preferred : QSizePolicy::Ignored);
         }
     };
     const auto show_basic = [this, &show_page] {

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <numbers>
 #include <vector>
 
@@ -10,6 +11,7 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QHBoxLayout>
 #include <QIcon>
 #include <QKeyEvent>
 #include <QLocale>
@@ -35,6 +37,7 @@
 #include "lichii/game/game_list.h"
 #include "lichii/spotlight/hero_art.h"
 #include "lichii/spotlight/theme.h"
+#include "lichii/spotlight/top_bar.h"
 #include "lichii/util/controller_navigation.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/game_list_p.h"
@@ -153,10 +156,13 @@ void PaintBannerArt(QPainter& p, const QRectF& rect, const Tile& tile, const QIm
 }
 
 // Draws the art of a tile with its TV effect at progress t (0..1) applied.
-void PaintArtWithEffect(QPainter& p, const QRectF& rect, const Tile& tile, qreal radius,
-                        const QImage& frame, TileEffect::Kind kind, qreal t, qreal dpr) {
+using Content = std::function<void(QPainter&, const QRectF&)>;
+
+// Draws what content paints into rect with a TV effect at progress t (0..1) applied.
+void PaintWithEffect(QPainter& p, const QRectF& rect, qreal radius, const Content& content,
+                     TileEffect::Kind kind, qreal t, qreal dpr) {
     if (kind == TileEffect::Kind::None || rect.width() < 4 || rect.height() < 4) {
-        PaintTileArt(p, rect, tile, radius, frame);
+        content(p, rect);
         return;
     }
     // Strength rises and falls over the effect so it never snaps in or out.
@@ -167,7 +173,7 @@ void PaintArtWithEffect(QPainter& p, const QRectF& rect, const Tile& tile, qreal
     {
         QPainter b(&buffer);
         b.setRenderHint(QPainter::Antialiasing);
-        PaintTileArt(b, QRectF(QPointF(0, 0), rect.size()), tile, 0, frame);
+        content(b, QRectF(QPointF(0, 0), rect.size()));
     }
     auto* random = QRandomGenerator::global();
     p.save();
@@ -228,10 +234,69 @@ void PaintArtWithEffect(QPainter& p, const QRectF& rect, const Tile& tile, qreal
         p.fillRect(QRectF(rect.left(), rect.top() + h - shift - 3, w, 6), QColor(0, 0, 0, 120));
         break;
     }
+    case TileEffect::Kind::PowerCycle: {
+        // The set switches off - the picture squeezes to a line, then a dot - and comes back on.
+        const QPointF c = rect.center();
+        p.fillRect(rect, QColor(8, 9, 12));
+        const auto line = [&](qreal width_part, qreal thickness, int alpha) {
+            p.fillRect(QRectF(c.x() - w * width_part / 2, c.y() - thickness / 2, w * width_part,
+                              thickness),
+                       QColor(255, 255, 255, alpha));
+        };
+        const auto squeezed = [&](qreal height_part, int flash) {
+            const qreal hh = std::max(2.0, h * height_part);
+            const QRectF target(rect.left(), c.y() - hh / 2, w, hh);
+            p.drawImage(target, buffer);
+            p.fillRect(target, QColor(255, 255, 255, flash));
+        };
+        if (t < 0.22) {
+            const qreal k = t / 0.22;
+            squeezed(1.0 - k, static_cast<int>(150 * k));
+        } else if (t < 0.36) {
+            line(std::max(0.02, 1.0 - (t - 0.22) / 0.14), 2.5, 235);
+        } else if (t < 0.5) {
+            const qreal k = 1.0 - (t - 0.36) / 0.14;
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(255, 255, 255, static_cast<int>(255 * k)));
+            p.drawEllipse(c, 2.5 + 2 * k, 2.5 + 2 * k);
+        } else if (t < 0.68) {
+            // Dark for a moment.
+        } else if (t < 0.78) {
+            line((t - 0.68) / 0.1, 2.5, 220);
+        } else {
+            const qreal k = (t - 0.78) / 0.22;
+            squeezed(k, static_cast<int>(110 * (1.0 - k)));
+        }
+        break;
+    }
     case TileEffect::Kind::None:
         break;
     }
     p.restore();
+}
+
+void PaintArtWithEffect(QPainter& p, const QRectF& rect, const Tile& tile, qreal radius,
+                        const QImage& frame, TileEffect::Kind kind, qreal t, qreal dpr) {
+    PaintWithEffect(
+        p, rect, radius,
+        [&](QPainter& painter, const QRectF& area) {
+            PaintTileArt(painter, area, tile, painter.device() == p.device() ? radius : 0, frame);
+        },
+        kind, t, dpr);
+}
+
+// What an empty slot shows while its set flickers: a dim grey screen with faint snow.
+void PaintEmptyScreen(QPainter& p, const QRectF& rect) {
+    p.fillRect(rect, Theme::Light() ? QColor(0x9a, 0xa0, 0xaa) : QColor(0x2a, 0x2d, 0x34));
+    auto* random = QRandomGenerator::global();
+    p.setPen(Qt::NoPen);
+    const int specks = static_cast<int>(rect.width() * rect.height() / 500);
+    for (int i = 0; i < specks; ++i) {
+        const int grey = 120 + random->bounded(136);
+        p.setBrush(QColor(grey, grey, grey, 70));
+        p.drawRect(QRectF(rect.left() + random->bounded(rect.width()),
+                          rect.top() + random->bounded(rect.height()), 2, 2));
+    }
 }
 
 // An outline chat bubble, the glyph of the Discord button.
@@ -299,6 +364,16 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
     slide.setDuration(220);
     slide.setEasingCurve(QEasingCurve::OutCubic);
     connect(&slide, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
+
+    // Drag strip along the header and the window buttons, for a window that is not full screen.
+    drag_bar = new Spotlight::WindowDragBar(this);
+    controls_bar = new Spotlight::WindowDragBar(this);
+    auto* controls_row = new QHBoxLayout(controls_bar);
+    controls_row->setContentsMargins(0, 4, 8, 0);
+    controls_row->addStretch();
+    controls_bar->AddWindowControls(controls_row);
+    drag_bar->hide();
+    controls_bar->hide();
 
     effect_clock.start();
     connect(&effect_timer, &QTimer::timeout, this, &Home::TickEffects);
@@ -412,8 +487,39 @@ void Home::SetSuspended(const QString& path, const QImage& frame) {
 }
 
 Grid::Shape Home::Shape() const {
-    // Always five tiles across and three down, like a wall of TV channels.
-    return {5, 3};
+    // Five tiles across and three down, like a wall of TV channels; a smaller window drops
+    // columns and rows so every tile keeps a usable size.
+    constexpr int MinTileWidth = 150;
+    constexpr int MinTileHeight = 100;
+    const QRectF area = GridArea();
+    const int columns =
+        std::clamp(static_cast<int>((area.width() + Gap) / (MinTileWidth + Gap)), 1, 5);
+    const int rows =
+        std::clamp(static_cast<int>((area.height() + Gap) / (MinTileHeight + Gap)), 1, 3);
+    return {columns, rows};
+}
+
+bool Home::Compact() const {
+    return width() < 1000;
+}
+
+void Home::UpdateWindowChrome() {
+    if (drag_bar == nullptr) {
+        return;
+    }
+    const bool windowed = Spotlight::ClientFrame() && !window()->isFullScreen();
+    drag_bar->setVisible(windowed);
+    controls_bar->setVisible(windowed);
+    chrome_width = 0;
+    if (windowed) {
+        const QSize controls = controls_bar->sizeHint();
+        chrome_width = controls.width() + 10;
+        controls_bar->setGeometry(width() - chrome_width, 0, chrome_width,
+                                  std::max(controls.height(), 36));
+        drag_bar->setGeometry(0, 0, static_cast<int>(DiscordRect().left()) - 8, HeaderHeight);
+        drag_bar->raise();
+        controls_bar->raise();
+    }
 }
 
 int Home::PageCount() const {
@@ -421,7 +527,7 @@ int Home::PageCount() const {
 }
 
 QRectF Home::GridArea() const {
-    const qreal margin_x = std::max(40.0 + ArrowSize, width() * 0.08);
+    const qreal margin_x = std::max(16.0 + ArrowSize, width() * 0.08);
     return QRectF(margin_x, HeaderHeight, width() - 2 * margin_x,
                   height() - BarHeight - HeaderHeight - 44);
 }
@@ -451,9 +557,9 @@ QRectF Home::ArrowRect(bool left) const {
 
 QRectF Home::DiscordRect() const {
     const qreal margin = std::max(32.0, width() * 0.04);
-    const qreal w = 150;
+    const qreal w = width() < 640 ? 54 : 150; // Just the bubble on a very narrow window.
     const qreal h = 44;
-    return QRectF(width() - margin - w, (HeaderHeight - h) / 2 + 4, w, h);
+    return QRectF(width() - margin - chrome_width - w, (HeaderHeight - h) / 2 + 4, w, h);
 }
 
 QRectF Home::BarButtonRect(int button) const {
@@ -462,6 +568,13 @@ QRectF Home::BarButtonRect(int button) const {
     const qreal w = std::clamp(width() * 0.12, 120.0, 220.0);
     const qreal y = bar.center().y() - h / 2 + 6;
     const qreal margin = std::max(32.0, width() * 0.04);
+    if (Compact()) {
+        // No clock: the four buttons share the bar evenly.
+        const qreal side = std::max(12.0, width() * 0.03);
+        const qreal gap = 10;
+        const qreal each = (width() - 2 * side - 3 * gap) / 4;
+        return QRectF(side + button * (each + gap), y, each, h);
+    }
     // Two buttons on each side of the clock.
     switch (static_cast<BarButton>(button)) {
     case BarButton::Settings:
@@ -665,6 +778,7 @@ void Home::ShowControllers() {
         }
     });
     controllers->show();
+    UpdateWindowChrome();
     controllers->raise();
     controllers->setFocus(Qt::OtherFocusReason);
 }
@@ -682,6 +796,7 @@ void Home::ShowMultiplayer(QMenu* menu) {
         update();
     });
     multiplayer->show();
+    UpdateWindowChrome();
     multiplayer->raise();
     multiplayer->setFocus(Qt::OtherFocusReason);
 }
@@ -728,6 +843,7 @@ void Home::OpenBanner(int index) {
             [this, path, id] { emit PerGameSettingsRequested(id, path.toStdString()); });
     connect(banner, &Banner::BackRequested, this, &Home::CloseBanner);
     banner->show();
+    UpdateWindowChrome();
     banner->setFocus(Qt::OtherFocusReason);
 }
 
@@ -965,13 +1081,19 @@ void Home::resizeEvent(QResizeEvent* event) {
             overlay->setGeometry(rect());
         }
     }
+    // The page follows the focused tile when the number of tiles per page changes.
+    if (!tiles.isEmpty() && zone == Zone::Grid) {
+        page = selected / Grid::PageSize(Shape());
+    }
     page = std::clamp(page, 0, PageCount() - 1);
+    UpdateWindowChrome();
 }
 
 void Home::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
     // The order follows the last played games, which change while the home is hidden.
     ScheduleRebuild();
+    UpdateWindowChrome();
     if (!HasOverlay()) {
         setFocus(Qt::OtherFocusReason);
     }
@@ -984,45 +1106,65 @@ void Home::ScheduleEffect(TileEffect& effect, qint64 now) {
     effect.next = now + static_cast<qint64>(10000.0 * spread / effect.liveliness);
 }
 
+void Home::TickEffect(const QString& key, bool still, qint64 now, bool& any_active) {
+    auto* random = QRandomGenerator::global();
+    const bool empty = key.startsWith(QLatin1Char('#'));
+    auto it = effects.find(key);
+    if (it == effects.end()) {
+        TileEffect effect;
+        // A steady character per set: some stay calm, a few are restless.
+        effect.liveliness = 0.5 + (qHash(key) % 1000) / 1000.0 * 1.1;
+        effect.next = now + 1500 + random->bounded(11000);
+        it = effects.insert(key, effect);
+    }
+    TileEffect& effect = *it;
+    if (effect.kind != TileEffect::Kind::None && now >= effect.start + effect.duration) {
+        effect.kind = TileEffect::Kind::None;
+        ScheduleEffect(effect, now);
+    }
+    if (effect.kind == TileEffect::Kind::None && now >= effect.next) {
+        if (still) {
+            ScheduleEffect(effect, now);
+        } else {
+            const int roll = random->bounded(100);
+            if (empty) {
+                // An empty set crackles with static or switches off and on.
+                effect.kind = roll < 55 ? TileEffect::Kind::Static
+                              : roll < 85 ? TileEffect::Kind::PowerCycle
+                                          : TileEffect::Kind::Roll;
+            } else {
+                // Calm tiles mostly shiver; restless ones also glitch, roll or switch off.
+                const int calm = static_cast<int>(62 - effect.liveliness * 28);
+                effect.kind = roll < calm        ? TileEffect::Kind::Wobble
+                              : roll < calm + 14 ? TileEffect::Kind::Static
+                              : roll < calm + 22 ? TileEffect::Kind::Roll
+                              : roll < calm + 32 ? TileEffect::Kind::PowerCycle
+                                                 : TileEffect::Kind::Glitch;
+            }
+            effect.start = now;
+            effect.duration = effect.kind == TileEffect::Kind::PowerCycle
+                                  ? 1000 + random->bounded(500)
+                                  : 300 + random->bounded(300);
+        }
+    }
+    any_active = any_active || effect.kind != TileEffect::Kind::None;
+}
+
 void Home::TickEffects() {
     const qint64 now = effect_clock.elapsed();
     bool any_active = false;
     if (isVisible() && !HasOverlay() && slide.state() != QAbstractAnimation::Running) {
-        auto* random = QRandomGenerator::global();
         const int page_size = Grid::PageSize(Shape());
         const int first = page * page_size;
-        for (int i = first; i < std::min(first + page_size, static_cast<int>(tiles.size())); ++i) {
-            auto it = effects.find(tiles[i].path);
-            if (it == effects.end()) {
-                TileEffect effect;
-                // A steady character per game: some tiles stay calm, a few are restless.
-                effect.liveliness = 0.5 + (qHash(tiles[i].path) % 1000) / 1000.0 * 1.1;
-                effect.next = now + 1500 + random->bounded(11000);
-                it = effects.insert(tiles[i].path, effect);
+        for (int slot = 0; slot < page_size; ++slot) {
+            const int index = first + slot;
+            if (index < tiles.size()) {
+                // The focused tile stays still so its art is easy to see.
+                TickEffect(tiles[index].path, zone == Zone::Grid && index == selected, now,
+                           any_active);
+            } else {
+                TickEffect(QStringLiteral("#slot%1").arg(slot), false, now, any_active);
             }
-            TileEffect& effect = *it;
-            if (effect.kind != TileEffect::Kind::None && now >= effect.start + effect.duration) {
-                effect.kind = TileEffect::Kind::None;
-                ScheduleEffect(effect, now);
-            }
-            // The focused tile stays still so its art is easy to see.
-            const bool focused = zone == Zone::Grid && i == selected;
-            if (effect.kind == TileEffect::Kind::None && now >= effect.next) {
-                if (focused) {
-                    ScheduleEffect(effect, now);
-                } else {
-                    const int roll = random->bounded(100);
-                    // Calm tiles mostly shiver; restless ones also glitch and roll.
-                    const int calm = static_cast<int>(70 - effect.liveliness * 30);
-                    effect.kind = roll < calm            ? TileEffect::Kind::Wobble
-                                  : roll < calm + 15     ? TileEffect::Kind::Static
-                                  : roll < calm + 15 + 10 ? TileEffect::Kind::Roll
-                                                          : TileEffect::Kind::Glitch;
-                    effect.start = now;
-                    effect.duration = 300 + random->bounded(300);
-                }
-            }
-            any_active = any_active || effect.kind != TileEffect::Kind::None;
         }
     }
     // Repaint smoothly only while something moves; otherwise just look in now and then.
@@ -1069,8 +1211,10 @@ void Home::paintEvent(QPaintEvent*) {
         PaintBubble(p, glyph, focus ? Theme::Ink() : Theme::InkSoft());
         p.setPen(focus ? Theme::Ink() : Theme::InkSoft());
         p.setFont(Spotlight::Font(15, 650));
-        p.drawText(discord.adjusted(50, 0, -12, 0), Qt::AlignLeft | Qt::AlignVCenter,
-                   tr("Discord"));
+        if (discord.width() > 100) {
+            p.drawText(discord.adjusted(50, 0, -12, 0), Qt::AlignLeft | Qt::AlignVCenter,
+                       tr("Discord"));
+        }
     }
 
     // Tiles of the current page; empty slots are faint placeholders.
@@ -1083,6 +1227,14 @@ void Home::paintEvent(QPaintEvent*) {
         QRectF r = TileRect(slot);
         if (index >= tiles.size()) {
             Theme::PaintGlass(p, r, 18, Theme::Placeholder(), Theme::GlassEdge(), 1.2);
+            // Empty sets flicker now and then too.
+            if (const auto it = effects.constFind(QStringLiteral("#slot%1").arg(slot));
+                it != effects.cend() && it->kind != TileEffect::Kind::None && it->duration > 0) {
+                const qreal progress =
+                    std::clamp(static_cast<qreal>(now - it->start) / it->duration, 0.0, 1.0);
+                PaintWithEffect(p, r.adjusted(7, 7, -7, -7), 13, PaintEmptyScreen, it->kind,
+                                progress, devicePixelRatioF());
+            }
             continue;
         }
         const Tile& tile = tiles[index];
@@ -1207,6 +1359,7 @@ void Home::paintEvent(QPaintEvent*) {
     p.drawPath(shelf);
 
     const QDateTime clock = QDateTime::currentDateTime();
+    if (!Compact()) {
     p.setPen(Theme::Ink());
     p.setFont(Spotlight::Font(30, 700));
     p.drawText(QRectF(bar.center().x() - 160, bar.top() + 22, 320, 40), Qt::AlignCenter,
@@ -1215,6 +1368,7 @@ void Home::paintEvent(QPaintEvent*) {
     p.setFont(Spotlight::Font(14, 600));
     p.drawText(QRectF(bar.center().x() - 160, bar.top() + 62, 320, 24), Qt::AlignCenter,
                QLocale().toString(clock.date(), QStringLiteral("ddd d MMM")));
+    }
 
     for (int i = 0; i < static_cast<int>(BarButton::Count); ++i) {
         const QRectF r = BarButtonRect(i);
@@ -1222,8 +1376,10 @@ void Home::paintEvent(QPaintEvent*) {
         Theme::PaintGlass(p, r, r.height() / 2, Theme::Glass(),
                           focus ? focus_color : Theme::GlassEdge(), focus ? 4.0 : 1.5);
         p.setPen(focus ? Theme::Ink() : Theme::InkSoft());
-        p.setFont(Spotlight::Font(15, 650));
-        p.drawText(r, Qt::AlignCenter, BarLabel(i));
+        p.setFont(Spotlight::Font(r.width() < 130 ? 12 : 15, 650));
+        p.drawText(r, Qt::AlignCenter,
+                   p.fontMetrics().elidedText(BarLabel(i), Qt::ElideRight,
+                                              static_cast<int>(r.width() - 12)));
     }
 }
 
@@ -1275,8 +1431,8 @@ QRectF Banner::ButtonRect(int index) const {
         return {};
     }
     const qreal margin = std::max(48.0, width() * 0.08);
-    const qreal big_w = std::clamp(width() * 0.2, 200.0, 340.0);
-    const qreal big_h = 80;
+    const qreal big_w = std::clamp(width() * 0.2, 110.0, 340.0);
+    const qreal big_h = width() < 800 ? 60 : 80;
     const qreal y = height() - big_h - std::max(30.0, height() * 0.045);
     switch (buttons[index]) {
     case Button::Back:
@@ -1288,8 +1444,8 @@ QRectF Banner::ButtonRect(int index) const {
         // The smaller buttons share the middle of the shelf.
         const int small = suspended ? 2 : 1;
         const int at = buttons[index] == Button::Settings ? 0 : 1;
-        const qreal w = std::clamp(width() * 0.13, 150.0, 230.0);
-        const qreal h = 60;
+        const qreal w = std::clamp(width() * 0.13, 90.0, 230.0);
+        const qreal h = width() < 800 ? 48 : 60;
         const qreal gap = 18;
         const qreal total = w * small + gap * (small - 1);
         return QRectF((width() - total) / 2 + at * (w + gap), y + (big_h - h) / 2, w, h);
@@ -1564,8 +1720,9 @@ void Banner::paintEvent(QPaintEvent*) {
         }
         p.setPen(buttons[i] == Button::Play ? Theme::Highlight().darker(Theme::Light() ? 130 : 100)
                                             : Theme::Ink());
-        p.setFont(Spotlight::Font(big ? 22 : 16, 750));
-        p.drawText(r, Qt::AlignCenter, label);
+        p.setFont(Spotlight::Font(big ? (r.width() < 180 ? 17 : 22) : (r.width() < 130 ? 12 : 16), 750));
+        p.drawText(r, Qt::AlignCenter,
+                   p.fontMetrics().elidedText(label, Qt::ElideRight, static_cast<int>(r.width() - 10)));
     }
     p.setOpacity(1.0);
 }
