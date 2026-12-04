@@ -17,6 +17,7 @@
 
 #include "common/fs/path_util.h"
 #include "lichii/channel/channel_art.h"
+#include "lichii/channel/music.h"
 #include "qt_common/config/uisettings.h"
 #include "lichii/channel/channel_theme.h"
 
@@ -284,7 +285,9 @@ QString MusicPath(u64 program_id) {
 }
 
 bool SetMusic(u64 program_id, const QString& source) {
-    return program_id != 0 && CopyTo(MusicStem(program_id), MusicSuffixes, source);
+    // Checked first, so a file that won't play never replaces one that does.
+    return program_id != 0 && Music::CanPlay(source) &&
+           CopyTo(MusicStem(program_id), MusicSuffixes, source);
 }
 
 void ClearMusic(u64 program_id) {
@@ -298,7 +301,8 @@ QString MenuMusicPath() {
 }
 
 bool SetMenuMusic(const QString& source) {
-    return CopyTo(Folder() + QStringLiteral("/menu_music"), MusicSuffixes, source);
+    return Music::CanPlay(source) &&
+           CopyTo(Folder() + QStringLiteral("/menu_music"), MusicSuffixes, source);
 }
 
 void ClearMenuMusic() {

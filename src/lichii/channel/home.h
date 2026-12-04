@@ -4,6 +4,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,7 @@
 #include <QImage>
 #include <QList>
 #include <QPixmap>
+#include <QPoint>
 #include <QPointer>
 #include <QRegion>
 #include <QTimer>
@@ -76,6 +78,8 @@ public:
 
     // Controller buttons drive the page only while this returns true (no game in front).
     void SetInputAllowed(std::function<bool()> allowed);
+    // Where player 1's pointer is on screen while it shows, for player 1's A; empty otherwise.
+    void SetPlayerOnePointer(std::function<std::optional<QPoint>()> where);
     // Lets the Controllers page read controllers that press a button to join, and rumble them.
     void SetInputSubsystem(InputCommon::InputSubsystem* input) {
         input_subsystem = input;
@@ -225,6 +229,7 @@ private:
     const PlayTime::PlayTimeManager& playtime;
     ControllerNavigation* navigation;
     std::function<bool()> input_allowed;
+    std::function<std::optional<QPoint>()> player_one_pointer;
     QList<Tile> tiles;
     QTimer rebuild_timer;
     // A tile chosen for a moment plays its game's music (Settings > Game music).

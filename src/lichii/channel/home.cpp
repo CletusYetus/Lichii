@@ -117,7 +117,8 @@ void CollectGames(const QStandardItem* parent, QList<Tile>& out, QSet<QString>& 
     }
 }
 
-// Whether the folder ignores letter case, asked of the file system once per folder.
+// Whether names inside the folder ignore letter case, asked of the file system inside it. Only
+// a folder that could be judged is remembered: a missing or empty one is asked again later.
 bool FolderIgnoresCase(const QString& folder) {
 #if defined(_WIN32) || defined(__APPLE__)
     constexpr bool usual = true; // What these systems' folders do unless set up otherwise.
@@ -128,19 +129,48 @@ bool FolderIgnoresCase(const QString& folder) {
     if (const auto it = known.constFind(folder); it != known.cend()) {
         return *it;
     }
-    const bool ignores = PathCase::FolderIgnoresCase(
-        folder.toStdString(),
-        [](const std::string& path) { return QFileInfo::exists(QString::fromStdString(path)); },
-        usual);
-    known.insert(folder, ignores);
-    return ignores;
+    const QDir dir(folder);
+    if (!dir.exists()) {
+        return usual;
+    }
+    std::vector<std::string> names;
+    for (const QString& name :
+         dir.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)) {
+        names.push_back(name.toStdString());
+    }
+    const std::optional<bool> ignores =
+        PathCase::LookupIgnoresCase(names, [&dir](const std::string& name) {
+            return QFileInfo::exists(dir.filePath(QString::fromStdString(name)));
+        });
+    if (!ignores) {
+        return usual;
+    }
+    known.insert(folder, *ignores);
+    return *ignores;
 }
 
-// Paths compare the same however their separators were written, and their letter case where the
-// folder ignores it.
+// Paths compare the same however their separators were written, and each part's letter case
+// where the folder holding it ignores case.
 QString PathKey(const QString& path) {
     const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(path));
-    return FolderIgnoresCase(QFileInfo(clean).path()) ? clean.toCaseFolded() : clean;
+    const qsizetype slash = clean.lastIndexOf(u'/');
+    if (slash < 0 || slash == clean.size() - 1) {
+        // A root or a bare name. Windows drive letters ignore case.
+#ifdef _WIN32
+        return clean.toCaseFolded();
+#else
+        return clean;
+#endif
+    }
+    QString folder = clean.left(slash);
+    if (folder.isEmpty() || folder.endsWith(u':')) {
+        folder += u'/';
+    }
+    const QString name = clean.mid(slash + 1);
+    const QString folder_key = PathKey(folder);
+    const QString name_key = FolderIgnoresCase(folder) ? name.toCaseFolded() : name;
+    return folder_key.endsWith(u'/') ? QString(folder_key + name_key)
+                                     : QString(folder_key + u'/' + name_key);
 }
 
 // Fills rect with the picture, cropped to its shape; scaled once and kept in the picture cache.
@@ -585,6 +615,10 @@ Home::~Home() {
 
 void Home::SetInputAllowed(std::function<bool()> allowed) {
     input_allowed = std::move(allowed);
+}
+
+void Home::SetPlayerOnePointer(std::function<std::optional<QPoint>()> where) {
+    player_one_pointer = std::move(where);
 }
 
 void Home::ScheduleRebuild() {
@@ -1305,6 +1339,20 @@ void Home::keyPressEvent(QKeyEvent* event) {
         if (event->isAutoRepeat()) {
             event->accept();
             return;
+        }
+        // Player 1's A (made by the controller navigation, not typed) acts on the tile under
+        // player 1's pointer while it shows: another player's pointer may have moved `selected`.
+        if (!event->spontaneous() && player_one_pointer) {
+            if (const std::optional<QPoint> where = player_one_pointer()) {
+                const int tile = TileAt(Canvas::Map(this, QPointF(mapFromGlobal(*where))));
+                if (tile < 0 || IsGone(tile)) {
+                    event->accept();
+                    return;
+                }
+                if (tile != selected) {
+                    Select(tile);
+                }
+            }
         }
         if (selected >= 0 && selected < count && selected / page_size == page &&
             !IsGone(selected)) {

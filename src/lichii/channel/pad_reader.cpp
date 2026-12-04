@@ -88,6 +88,19 @@ PadReader::~PadReader() {
     }
 }
 
+void PadReader::Clear() {
+    std::vector<std::unique_ptr<Device>> old;
+    {
+        std::scoped_lock lock{mutex};
+        old.swap(devices);
+        keys.clear();
+    }
+    // As in the destructor: the inputs go before the states their callbacks write to.
+    for (auto& device : old) {
+        device->inputs.clear();
+    }
+}
+
 void PadReader::Refresh() {
     if (input == nullptr) {
         return;

@@ -7,8 +7,10 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 
 #include <QElapsedTimer>
+#include <QPoint>
 #include <QPointF>
 #include <QPointer>
 #include <QTimer>
@@ -56,6 +58,13 @@ public:
     void Click(int player);
     // Whether the player's pointer shows now.
     bool IsShown(int player) const;
+    // Where the player's pointer is on screen while it shows.
+    std::optional<QPoint> ShownAt(int player) const;
+    // The player whose button this layer is sending as a key right now; -1 for any other key
+    // (typed, or player 1's A and B through the controller navigation).
+    int KeyPlayer() const {
+        return key_player;
+    }
 
 signals:
     void ActiveChanged(bool active);
@@ -85,6 +94,8 @@ private:
     };
 
     void SetActive(bool active);
+    // Reads pads only while the pointers may show (active, and over a page that has them).
+    void UpdateRunning();
     void Poll();
     void Hover(int player);
     // The pointer hides or moves off: the widget it hovered gets a Leave event.
@@ -99,9 +110,12 @@ private:
     std::unique_ptr<PadReader> pads;
     QTimer pad_refresh;
     QTimer poll_timer;
+    QTimer need_timer;
     QElapsedTimer clock;
     qint64 last_poll = 0;
     bool active = false;
+    bool running = false;  // Reading pads now.
+    int key_player = -1;
     bool prime = false;    // First poll after activation only records held buttons.
     bool sending = false;  // Our own synthetic mouse events, which must not move player 1.
     Pointer::EmulationState state = Pointer::EmulationState::Stopped;

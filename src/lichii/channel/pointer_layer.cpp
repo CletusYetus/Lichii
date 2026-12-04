@@ -74,6 +74,11 @@ PointerLayer::PointerLayer(Core::HID::HIDCore& hid_core_, InputCommon::InputSubs
         setGeometry(parent->rect());
     }
     qApp->installEventFilter(this);
+    // Nothing is read under the other home screens: whether the pointers are wanted is checked
+    // a few times a second, which reads no input.
+    need_timer.setInterval(250);
+    connect(&need_timer, &QTimer::timeout, this, &PointerLayer::UpdateRunning);
+    need_timer.start();
     hide();
     SetActive(true);
 }
@@ -84,6 +89,7 @@ PointerLayer::~PointerLayer() {
 
 void PointerLayer::SetEnabledFor(std::function<bool()> enabled) {
     enabled_for = std::move(enabled);
+    UpdateRunning();
 }
 
 void PointerLayer::SetEmulationState(Pointer::EmulationState new_state) {
@@ -96,7 +102,17 @@ void PointerLayer::SetActive(bool new_active) {
         return;
     }
     active = new_active;
-    if (active) {
+    UpdateRunning();
+    emit ActiveChanged(active);
+}
+
+void PointerLayer::UpdateRunning() {
+    const bool want = active && enabled_for && enabled_for();
+    if (running == want) {
+        return;
+    }
+    running = want;
+    if (running) {
         // Buttons still held from the game count as held, not as new presses here.
         prime = true;
         last_poll = clock.elapsed();
@@ -108,6 +124,8 @@ void PointerLayer::SetActive(bool new_active) {
     } else {
         poll_timer.stop();
         pad_refresh.stop();
+        // The pads are let go, so their motion sensors go back to how the driver keeps them.
+        pads->Clear();
         for (std::size_t i = 0; i < players.size(); ++i) {
             LeaveHover(static_cast<int>(i));
             auto& player = players[i];
@@ -117,7 +135,6 @@ void PointerLayer::SetActive(bool new_active) {
         }
         hide();
     }
-    emit ActiveChanged(active);
 }
 
 QWidget* PointerLayer::TargetAt(QPointF position) const {
@@ -161,8 +178,16 @@ void PointerLayer::Hover(int index) {
 }
 
 bool PointerLayer::IsShown(int index) const {
-    return index >= 0 && index < MaxPlayers && active &&
+    return index >= 0 && index < MaxPlayers && running &&
            players[static_cast<std::size_t>(index)].visible;
+}
+
+std::optional<QPoint> PointerLayer::ShownAt(int index) const {
+    if (!IsShown(index)) {
+        return std::nullopt;
+    }
+    const auto& player = players[static_cast<std::size_t>(index)];
+    return mapToGlobal(QPointF(player.position.x, player.position.y)).toPoint();
 }
 
 void PointerLayer::Click(int index) {
@@ -195,7 +220,9 @@ void PointerLayer::SendKey(int index, int key) {
     }
     if (target) {
         QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+        key_player = index;
         QCoreApplication::sendEvent(target, &press);
+        key_player = -1;
     }
 }
 
@@ -234,7 +261,7 @@ bool MappedTo(const Settings::PlayerInput& player, const PadReader::Pad& pad) {
 } // namespace
 
 void PointerLayer::Poll() {
-    if (!active) {
+    if (!running) {
         return;
     }
     const qint64 now = clock.elapsed();
@@ -497,7 +524,12 @@ void PointerLayer::Poll() {
                 // Player 1's A and B already reach the page as Enter and Escape through the
                 // controller navigation, which acts on what the pointer hovers.
                 if ((pressed & ButtonA) && i != 0) {
-                    Click(i);
+                    // Under the pointer only while it shows; a hidden one presses the focus.
+                    if (player.visible) {
+                        Click(i);
+                    } else {
+                        SendKey(i, Qt::Key_Return);
+                    }
                 }
                 if ((pressed & ButtonB) && i != 0) {
                     SendKey(i, Qt::Key_Escape);

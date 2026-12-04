@@ -40,6 +40,8 @@ public:
 
     // Looks for controllers plugged in or removed; cheap enough to call about once a second.
     void Refresh();
+    // Lets go of every controller; Refresh finds them again.
+    void Clear();
     std::vector<Pad> Snapshot() const;
 
 private:

@@ -621,6 +621,9 @@ public:
             std::scoped_lock lock{mutex};
             last_motion_update = 0;
             motion_error_count = 0;
+            // A new connection (or none) is tested for vibration again.
+            is_vibration_tested = false;
+            has_vibration = false;
             motion_restart_threshold = InitialMotionRestartThreshold;
         }
         sdl_joystick.reset(joystick);
@@ -1279,9 +1282,12 @@ bool SDLDriver::IsVibrationEnabled(const PadIdentifier& identifier) {
     }
     // SDL knows whether the pad has rumble motors. The test below can't tell: with no motor, its
     // zero-strength stop may succeed without reaching the driver.
-    if (SDL_Joystick* const sdl_joystick = joystick->GetSDLJoystick();
-        sdl_joystick != nullptr &&
-        !SDL_GetBooleanProperty(SDL_GetJoystickProperties(sdl_joystick),
+    // An unplugged pad keeps its wrapper, without a handle: it can't vibrate now.
+    SDL_Joystick* const sdl_joystick = joystick->GetSDLJoystick();
+    if (sdl_joystick == nullptr) {
+        return false;
+    }
+    if (!SDL_GetBooleanProperty(SDL_GetJoystickProperties(sdl_joystick),
                                 SDL_PROP_JOYSTICK_CAP_RUMBLE_BOOLEAN, false)) {
         joystick->EnableVibration(false);
         return false;

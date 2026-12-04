@@ -664,6 +664,8 @@ private:
     bool audio_muted_before_suspend = false;
     Settings::LauncherStyle active_launcher_style{Settings::LauncherStyle::Spotlight};
     bool home_library_available = false;
+    // Set once the configured NAND's users are loaded at startup.
+    bool profiles_ready = false;
     QByteArray home_geometry;
     Spotlight::RunningTitleBar* running_title_bar = nullptr;
     LoadingScreen* loading_screen = nullptr;

@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
-#include <set>
+#include <map>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -12,35 +14,56 @@
 using namespace Channel::PathCase;
 
 namespace {
+
 std::string Lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(),
                    [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; });
     return s;
 }
-} // namespace
 
-TEST_CASE("Path case swaps only the last part", "[channel][path_case]") {
-    REQUIRE(SwapLastPartCase("/media/Games") == "/media/gAMES");
-    REQUIRE(SwapLastPartCase("C:/Roms/abc") == "C:/Roms/ABC");
-    REQUIRE(SwapLastPartCase("/media/123").empty());
+// A made-up file system where each folder has its own case rule, as Windows allows.
+struct Folder {
+    std::vector<std::string> names;
+    bool ignores_case = false;
+};
+
+std::optional<bool> Probe(const std::map<std::string, Folder>& system, const std::string& path) {
+    const Folder& folder = system.at(path);
+    return LookupIgnoresCase(folder.names, [&folder](const std::string& name) {
+        return std::any_of(folder.names.begin(), folder.names.end(), [&](const std::string& n) {
+            return folder.ignores_case ? Lower(n) == Lower(name) : n == name;
+        });
+    });
 }
 
-TEST_CASE("Folder case rule comes from the file system", "[channel][path_case]") {
-    // A case-sensitive folder (Linux, or a case-sensitive Windows directory): only the exact name.
-    const std::set<std::string> sensitive{"/media/Games"};
-    const auto exists_sensitive = [&](const std::string& p) { return sensitive.contains(p); };
-    REQUIRE_FALSE(FolderIgnoresCase("/media/Games", exists_sensitive, true));
+} // namespace
 
-    // A case-insensitive folder (Windows, or a default macOS volume): any case finds it.
-    const auto exists_insensitive = [](const std::string& p) {
-        return Lower(p) == "/volumes/games";
+TEST_CASE("Path case swaps every letter of a name", "[channel][path_case]") {
+    REQUIRE(SwapCase("Games") == "gAMES");
+    REQUIRE(SwapCase("abc.NSP") == "ABC.nsp");
+    REQUIRE(SwapCase("123").empty());
+}
+
+TEST_CASE("Folder case rule comes from inside the folder", "[channel][path_case]") {
+    const std::map<std::string, Folder> system{
+        // A case-insensitive drive holding a case-sensitive folder.
+        {"C:/", {{"Roms", "Saves"}, true}},
+        {"C:/Roms", {{"Zelda.nsp", "zelda.nsp"}, false}},
+        {"C:/Games", {{"Mario.nsp"}, false}},
+        {"C:/Saves", {{"Player"}, true}},
+        // Two distinct folders spelled alike on a case-sensitive disk.
+        {"/media", {{"Games", "gAMES"}, false}},
+        // Nothing with a letter to try.
+        {"/numbers", {{"123", "4.5"}, false}},
+        {"/empty", {{}, false}},
     };
-    REQUIRE(FolderIgnoresCase("/Volumes/Games", exists_insensitive, false));
-
-    // A missing folder, or one whose name has no letters, uses the platform's usual rule.
-    REQUIRE(FolderIgnoresCase("/gone/Games", exists_sensitive, true));
-    REQUIRE_FALSE(FolderIgnoresCase("/gone/Games", exists_sensitive, false));
-    const std::set<std::string> numbered{"/media/123"};
-    const auto exists_numbered = [&](const std::string& p) { return numbered.contains(p); };
-    REQUIRE(FolderIgnoresCase("/media/123", exists_numbered, true));
+    REQUIRE(Probe(system, "C:/") == true);
+    REQUIRE(Probe(system, "C:/Saves") == true);
+    // The parent ignores case, the folder does not: the folder's own rule counts.
+    REQUIRE(Probe(system, "C:/Roms") == false);
+    REQUIRE(Probe(system, "C:/Games") == false);
+    // Another entry with the swapped spelling is a separate entry, not the same one found again.
+    REQUIRE(Probe(system, "/media") == false);
+    REQUIRE_FALSE(Probe(system, "/numbers").has_value());
+    REQUIRE_FALSE(Probe(system, "/empty").has_value());
 }

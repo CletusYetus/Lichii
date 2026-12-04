@@ -434,6 +434,21 @@ void UsersPage::DeleteUser() {
     if (!manager.RemoveProfileAtIndex(static_cast<std::size_t>(index))) {
         return;
     }
+    // The deletion counts only once profiles.dat holds it (the file is replaced whole). If it
+    // can't be saved, the file still lists the user: reload it and give back the sign-in that
+    // removing cleared, so nothing is left half deleted.
+    if (!manager.WriteUserSaveFile()) {
+        manager.ResetUserSaveFile();
+        if (account) {
+            Common::Nextendo::SaveAccount(*uuid, *account);
+        }
+        QMessageBox::warning(this, tr("User not deleted"),
+                             tr("The user list couldn't be saved, so the user was kept."));
+        selected = std::clamp(selected, 0, std::max(0, UserCount() - 1));
+        emit Changed();
+        update();
+        return;
+    }
     if (account && !account->refresh_token.empty()) {
         void(QtConcurrent::run([client_id = Settings::values.nextendo_client_id.GetValue(),
                                 token = account->refresh_token] {
@@ -448,15 +463,7 @@ void UsersPage::DeleteUser() {
     } else if (current > index) {
         Settings::values.current_user = current - 1;
     }
-    // Reloaded from profiles.dat only once that file holds the deletion; otherwise the users in
-    // memory are the true list, so they stay.
-    if (manager.WriteUserSaveFile()) {
-        manager.ResetUserSaveFile();
-    } else {
-        QMessageBox::warning(this, tr("Users not saved"),
-                             tr("The user list couldn't be saved. The change lasts until Lichii "
-                                "closes."));
-    }
+    manager.ResetUserSaveFile();
     QFile::remove(Users::AvatarFile(*uuid));
     selected = std::clamp(selected, 0, std::max(0, UserCount() - 1));
     action = -1;

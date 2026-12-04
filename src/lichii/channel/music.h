@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <QString>
+
 #include "common/common_types.h"
 
 // Music on the Channel home: a soft ambient loop made by Lichii itself (Settings > Menu music),
@@ -18,5 +20,7 @@ void SetGame(u64 program_id);
 void Refresh();
 // Stops and lets go of the music files, so one can be replaced; Refresh plays again.
 void Release();
+// Whether the file opens for playback (always true where music doesn't play).
+bool CanPlay(const QString& file);
 
 } // namespace Channel::Music

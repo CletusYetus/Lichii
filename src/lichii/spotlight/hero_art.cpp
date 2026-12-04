@@ -47,7 +47,10 @@ bool WriteFile(const QString& path, const auto& write) {
     return file.open(QIODevice::WriteOnly) && write(file) && file.commit();
 }
 
-QImage Store(u64 program_id, QImage image, bool* written = nullptr) {
+// The user's own banner has its own file, so a lookup finishing later never replaces it.
+constexpr std::string_view CustomExtension = "custom.jpg";
+
+QImage Store(u64 program_id, QImage image, bool* written = nullptr, bool custom = false) {
     if (written != nullptr) {
         *written = false;
     }
@@ -58,7 +61,7 @@ QImage Store(u64 program_id, QImage image, bool* written = nullptr) {
         image = image.scaled(MaxSide, MaxSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
     image = image.convertToFormat(QImage::Format_RGB32);
-    const bool ok = WriteFile(ArtPath(program_id, "jpg"),
+    const bool ok = WriteFile(ArtPath(program_id, custom ? CustomExtension : "jpg"),
                               [&image](QSaveFile& file) { return image.save(&file, "JPG", 90); });
     if (!ok) {
         LOG_WARNING(Frontend, "Cannot save the hero art of {:016X}", program_id);
@@ -79,9 +82,11 @@ struct DiskResult {
 DiskResult LoadOrLookUp(u64 program_id, const QString& title, const std::string& steamgriddb_key,
                         bool iidb_key, const std::atomic_bool& cancel) {
     DiskResult out;
-    if (QImage image(ArtPath(program_id, "jpg")); !image.isNull()) {
-        out.image = std::move(image);
-        return out;
+    for (const std::string_view extension : {CustomExtension, std::string_view{"jpg"}}) {
+        if (QImage image(ArtPath(program_id, extension)); !image.isNull()) {
+            out.image = std::move(image);
+            return out;
+        }
     }
     if (QFile marker(ArtPath(program_id, "none")); marker.open(QIODevice::ReadOnly)) {
         out.searched = QString::fromUtf8(marker.read(256)).split(u',', Qt::SkipEmptyParts);
@@ -134,7 +139,8 @@ HeroArt::~HeroArt() {
 }
 
 QString HeroArt::Path(u64 program_id) {
-    return ArtPath(program_id, "jpg");
+    const QString custom = ArtPath(program_id, CustomExtension);
+    return QFile::exists(custom) ? custom : ArtPath(program_id, "jpg");
 }
 
 bool HeroArt::SetCustom(u64 program_id, const QImage& image) {
@@ -142,7 +148,7 @@ bool HeroArt::SetCustom(u64 program_id, const QImage& image) {
         return false;
     }
     bool written = false;
-    const QImage stored = Store(program_id, image, &written);
+    const QImage stored = Store(program_id, image, &written, true);
     if (stored.isNull() || !written) {
         return false;
     }
@@ -157,6 +163,7 @@ void HeroArt::ClearCustom(u64 program_id) {
     if (program_id == 0) {
         return;
     }
+    QFile::remove(ArtPath(program_id, CustomExtension));
     QFile::remove(ArtPath(program_id, "jpg"));
     QFile::remove(ArtPath(program_id, "none"));
     images.remove(program_id);
@@ -277,6 +284,11 @@ void HeroArt::Finish(const Lookup& lookup, const QImage& image, const QStringLis
                      bool failed) {
     running = false;
     pending.remove(lookup.program_id);
+    // A banner the user picked while this was looked up stays: it is shown already.
+    if (QFile::exists(ArtPath(lookup.program_id, CustomExtension))) {
+        StartNext();
+        return;
+    }
     if (!image.isNull()) {
         images.insert(lookup.program_id, new QImage(image),
                       std::max<qsizetype>(1, image.sizeInBytes() / 1024));

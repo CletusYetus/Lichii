@@ -631,9 +631,6 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 
     UpdateWindowTitle();
 
-    // Users without a picture get the grey default, so games show it as well.
-    Channel::Users::EnsureAvatars(QtCommon::system->GetProfileManager());
-
     // Open on the saved home screen straight away, so the window never shows another one first.
     ApplyLauncherStyle(SavedLauncherStyle());
 
@@ -756,6 +753,12 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 
     // Check for orphaned profiles and reset profile data if necessary
     QtCommon::Content::FixProfiles();
+    // The users are the configured NAND's from here on. On the Channel home, which shows them,
+    // users without a picture get the grey default, so games show it as well.
+    profiles_ready = true;
+    if (active_launcher_style == Settings::LauncherStyle::Channel) {
+        Channel::Users::EnsureAvatars(QtCommon::system->GetProfileManager());
+    }
 
     if (Settings::values.use_dev_keys.GetValue()) {
         Core::Crypto::KeyManager::Instance().ReloadKeys();
@@ -4679,6 +4682,12 @@ void MainWindow::OnPauseContinueGame() {
     if (emulation_running) {
         if (QtCommon::emu_thread->IsRunning()) {
             OnPauseGame();
+        } else if (game_suspended) {
+            // Suspended on the Channel home: resume as its tile does, showing the game again.
+            ResumeSuspended();
+        } else if (pause_overlay) {
+            // The pause menu holds the game: close it as its Resume does.
+            ResumeFromPause();
         } else {
             OnStartGame();
         }
@@ -5214,8 +5223,8 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
                                                        : game_list_placeholder);
         launcher->SetMenuBarForced(true);
         show_page(basic_page);
-        // Only the Channel home takes the controller.
-        game_list->SetControllerNavigation(false);
+        // The visible list takes the controller, as it always has.
+        game_list->SetControllerNavigation(true);
         active_launcher_style = Settings::LauncherStyle::Classic;
     };
     // Only the chosen home screen stays loaded: leaving Channel unloads it (not while a game it
@@ -5239,6 +5248,13 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
                                                  QtCommon::system->HIDCore(), home_stack);
                 // Controller buttons drive the home only while no game is in front of it.
                 channel_home->SetInputAllowed([this] { return !emulation_running || game_suspended; });
+                channel_home->SetPlayerOnePointer([this]() -> std::optional<QPoint> {
+                    // Not for a key the layer sends itself: that is another player's button.
+                    if (pointer_layer == nullptr || pointer_layer->KeyPlayer() >= 0) {
+                        return std::nullopt;
+                    }
+                    return pointer_layer->ShownAt(0);
+                });
                 channel_home->SetInputSubsystem(input_subsystem.get());
                 connect(channel_home, &Channel::Home::LaunchRequested, this,
                         &MainWindow::LaunchFromChannel);
@@ -5267,6 +5283,9 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
                     OnConfigure();
                 });
                 home_stack->addWidget(channel_home);
+                if (profiles_ready) {
+                    Channel::Users::EnsureAvatars(QtCommon::system->GetProfileManager());
+                }
             }
             launcher->AttachLibrary();
             launcher->SetMenuBarForced(false);
@@ -5280,21 +5299,36 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
             launcher->AttachLibrary();
             launcher->SetMenuBarForced(false);
             show_page(launcher);
-            // Only the Channel home takes the controller.
-            game_list->SetControllerNavigation(false);
+            // The visible list takes the controller, as it always has.
+            game_list->SetControllerNavigation(true);
             unload_channel();
             active_launcher_style = Settings::LauncherStyle::Spotlight;
             break;
         }
     } catch (const std::exception& e) {
-        LOG_ERROR(Frontend, "Home screen failed to start ({}), falling back to Basic", e.what());
-        show_basic();
+        // While the other home screens are off, only Lichii's own home is shown, as before.
+        const bool alternates = UISettings::values.alternate_home_screens.GetValue();
+        LOG_ERROR(Frontend, "Home screen failed to start ({}), falling back to {}", e.what(),
+                  alternates ? "Basic" : "Lichii");
+        if (alternates) {
+            show_basic();
+        } else {
+            launcher->AttachLibrary();
+            launcher->SetMenuBarForced(false);
+            show_page(launcher);
+            game_list->SetControllerNavigation(true);
+            active_launcher_style = Settings::LauncherStyle::Spotlight;
+        }
         unload_channel();
     }
     // While the other home screens are off, the saved choice stays for when they are turned on.
     if (UISettings::values.alternate_home_screens.GetValue() &&
         UISettings::values.launcher_style.GetValue() != active_launcher_style) {
         UISettings::values.launcher_style = active_launcher_style;
+    }
+    // HOME belongs to Lichii only on the Channel home: an open game follows the new home.
+    if (emulation_running) {
+        SetChannelGameState(channel_game_state);
     }
     const bool classic = active_launcher_style == Settings::LauncherStyle::Classic;
     if (isVisible() && classic != UISettings::ClassicWindow()) {
@@ -5512,6 +5546,12 @@ void MainWindow::SetChannelGameState(int state) {
             channel_home->SetControllersEditable(true);
             channel_home->SetCurrentGame({});
         }
+        // A home screen change made while the game was open applies now.
+        QTimer::singleShot(0, this, [this] {
+            if (!emulation_running && SavedLauncherStyle() != active_launcher_style) {
+                ApplyLauncherStyle(SavedLauncherStyle());
+            }
+        });
     }
 }
 
@@ -6019,7 +6059,9 @@ void MainWindow::OnConfigure() {
     }
     InitializeHotkeys();
 
-    if (SavedLauncherStyle() != active_launcher_style) {
+    // An open game keeps its home screen (and its tile and Resume there) until it closes; the
+    // change applies then. This covers Reset to Defaults too.
+    if (!emulation_running && SavedLauncherStyle() != active_launcher_style) {
         ApplyLauncherStyle(SavedLauncherStyle());
     }
     if (channel_home) {

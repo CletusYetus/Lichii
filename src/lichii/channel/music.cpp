@@ -396,4 +396,18 @@ void Release() {
     Player::Instance().Release();
 }
 
+bool CanPlay(const QString& file) {
+#ifdef _WIN32
+    const QString alias = QStringLiteral("lichii_music_check");
+    if (!Mci(QStringLiteral("open \"%1\" type mpegvideo alias %2")
+                 .arg(QDir::toNativeSeparators(file), alias))) {
+        return false;
+    }
+    Mci(QStringLiteral("close %1").arg(alias));
+    return true;
+#else
+    return QFileInfo(file).isFile();
+#endif
+}
+
 } // namespace Channel::Music

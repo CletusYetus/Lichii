@@ -2856,8 +2856,13 @@ void ConfigureDialog::BuildGeneral(int general, int library, int controls) {
             [interface_style, game_running](bool on) {
                 interface_style->setEnabled(!game_running && on);
             });
+    // Nor can they be turned off under it: the open game's tile and Resume are on that home.
+    alternate_home_screens->setEnabled(!game_running);
     SettingsPage::AddRow(look_rows, tr("Other home screens"),
-                         tr("Offer the Basic window and the Channel TV home besides Lichii's own"),
+                         game_running
+                             ? tr("Close the game to change the home screens")
+                             : tr("Offer the Basic window and the Channel TV home besides "
+                                  "Lichii's own"),
                          QStringLiteral("squares-four"), Color::Accent(),
                          SettingsPage::BindToggle(alternate_home_screens));
     SettingsPage::AddRow(look_rows, tr("Interface"),
