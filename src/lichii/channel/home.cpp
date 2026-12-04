@@ -18,6 +18,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QRandomGenerator>
+#include <QScopeGuard>
 #include <QSet>
 #include <QStandardItemModel>
 #include <QWheelEvent>
@@ -28,6 +29,7 @@
 #include "lichii/channel/dialog_keys.h"
 #include "lichii/channel/home.h"
 #include "lichii/channel/order.h"
+#include "lichii/channel/sounds.h"
 #include "lichii/game/game_list.h"
 #include "lichii/spotlight/hero_art.h"
 #include "lichii/spotlight/theme.h"
@@ -535,7 +537,22 @@ void Home::PageBy(int delta) {
     update();
 }
 
+qint64 Home::FocusKey() const {
+    return (static_cast<qint64>(zone) << 40) ^ (static_cast<qint64>(page) << 32) ^
+           (static_cast<qint64>(zone == Zone::Bar ? bar_selected : selected) & 0xffffffff);
+}
+
+void Home::NoteFocus() {
+    const qint64 key = FocusKey();
+    if (last_focus_key >= 0 && key != last_focus_key && !HasOverlay()) {
+        Sounds::Hover();
+    }
+    last_focus_key = key;
+}
+
 void Home::Activate() {
+    Sounds::Click();
+    const auto settle = qScopeGuard([this] { last_focus_key = FocusKey(); });
     switch (zone) {
     case Zone::Top:
         emit DiscordRequested();
@@ -832,6 +849,7 @@ void Home::keyPressEvent(QKeyEvent* event) {
         QWidget::keyPressEvent(event);
         return;
     }
+    NoteFocus();
     event->accept();
 }
 
@@ -860,6 +878,7 @@ void Home::mouseMoveEvent(QMouseEvent* event) {
         over = false;
     }
     setCursor(over ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    NoteFocus();
     update();
 }
 
@@ -868,18 +887,24 @@ void Home::mousePressEvent(QMouseEvent* event) {
         return;
     }
     const QPoint pos = event->position().toPoint();
+    const auto settle = qScopeGuard([this] { last_focus_key = FocusKey(); });
     if (const int tile = TileAt(pos); tile >= 0) {
+        Sounds::Click();
         Select(tile);
         OpenBanner(tile);
     } else if (const int button = BarButtonAt(pos); button >= 0) {
+        Sounds::Click();
         bar_selected = button;
         SetZone(Zone::Bar);
         ActivateBar(button);
     } else if (ArrowRect(true).adjusted(-20, -60, 20, 60).contains(pos)) {
+        Sounds::Click();
         PageBy(-1);
     } else if (ArrowRect(false).adjusted(-20, -60, 20, 60).contains(pos)) {
+        Sounds::Click();
         PageBy(1);
     } else if (DiscordRect().contains(pos)) {
+        Sounds::Click();
         emit DiscordRequested();
     }
 }
@@ -889,6 +914,7 @@ void Home::wheelEvent(QWheelEvent* event) {
                                                    : event->angleDelta().x();
     if (std::abs(delta) >= 60) {
         PageBy(delta > 0 ? -1 : 1);
+        NoteFocus();
     }
     event->accept();
 }
@@ -1221,6 +1247,7 @@ void Banner::Press(int index) {
     if (index < 0 || index >= buttons.size()) {
         return;
     }
+    Sounds::Click();
     switch (buttons[index]) {
     case Button::Play:
         if (suspended) {
@@ -1251,6 +1278,12 @@ bool Banner::event(QEvent* event) {
 
 void Banner::keyPressEvent(QKeyEvent* event) {
     const int count = static_cast<int>(Buttons().size());
+    const int before = selected;
+    const auto tick = qScopeGuard([this, before] {
+        if (selected != before) {
+            Sounds::Hover();
+        }
+    });
     if (event->key() != Qt::Key_Return && event->key() != Qt::Key_Enter) {
         focus_player = -1;
     }
@@ -1287,6 +1320,7 @@ void Banner::mouseMoveEvent(QMouseEvent* event) {
     setCursor(b >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
     if (b >= 0 && b != selected) {
         selected = b;
+        Sounds::Hover();
     }
     update();
 }
@@ -1420,6 +1454,9 @@ int MultiplayerPanel::RowAt(QPoint position) const {
 }
 
 void MultiplayerPanel::Trigger(int index) {
+    if (index >= 0 && (index == actions.size() || actions[index]->isEnabled())) {
+        Sounds::Click();
+    }
     if (index == actions.size()) {
         emit Closed();
         return;
@@ -1447,6 +1484,12 @@ bool MultiplayerPanel::event(QEvent* event) {
 
 void MultiplayerPanel::keyPressEvent(QKeyEvent* event) {
     const int rows = static_cast<int>(actions.size()) + 1;
+    const int before = selected;
+    const auto tick = qScopeGuard([this, before] {
+        if (selected != before) {
+            Sounds::Hover();
+        }
+    });
     if (event->key() != Qt::Key_Return && event->key() != Qt::Key_Enter) {
         focus_player = -1;
     }
@@ -1487,6 +1530,7 @@ void MultiplayerPanel::mouseMoveEvent(QMouseEvent* event) {
     setCursor(row >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
     if (row >= 0 && row != selected) {
         selected = row;
+        Sounds::Hover();
         update();
     }
 }

@@ -128,9 +128,8 @@ struct Values {
     // Channel: games ordered by when they were last played; off orders them by name. The game in
     // play always comes first either way.
     Setting<bool> channel_auto_order{linkage, true, "channel_auto_order", Category::Ui};
-    // Channel: the invite link the header's Discord button opens; asked for on first use.
-    Setting<std::string> channel_discord_url{linkage, std::string{}, "channel_discord_url",
-                                             Category::Ui};
+    // Channel: click and hover sounds on the home screen and its pages.
+    Setting<bool> channel_sounds{linkage, true, "channel_sounds", Category::Ui};
     Setting<bool> show_low_ram_warning{linkage, true, "show_low_ram_warning", Category::Ui};
     Setting<bool> pause_when_in_background{linkage,
                                            false,

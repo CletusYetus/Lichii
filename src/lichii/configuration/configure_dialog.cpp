@@ -850,6 +850,9 @@ void ConfigureDialog::ApplyConfiguration() {
     if (channel_auto_order != nullptr) {
         UISettings::values.channel_auto_order = channel_auto_order->isChecked();
     }
+    if (channel_sounds != nullptr) {
+        UISettings::values.channel_sounds = channel_sounds->isChecked();
+    }
     if (background_tone != nullptr) {
         UISettings::values.background_tone = Spotlight::BackgroundTone();
     }
@@ -2060,6 +2063,16 @@ void ConfigureDialog::BuildGeneral(int general, int library, int controls) {
                             "by name; the game being played always comes first"),
                          QStringLiteral("clock"), Color::Accent(),
                          SettingsPage::BindToggle(channel_auto_order));
+
+    // Channel plays a tick on hover and a blip on click unless this is off.
+    channel_sounds = new QCheckBox(this);
+    channel_sounds->hide();
+    channel_sounds->setChecked(UISettings::values.channel_sounds.GetValue());
+    SettingsPage::AddRow(look_rows, tr("Menu sounds"),
+                         tr("Channel: a soft tick when something is selected and a blip when it "
+                            "is pressed"),
+                         QStringLiteral("speaker-high"), Color::Accent(),
+                         SettingsPage::BindToggle(channel_sounds));
 
     // The slider shows brightness, so Light runs it the other way round from the stored tone.
     const int tone_sign = Spotlight::IsLight() ? -1 : 1;

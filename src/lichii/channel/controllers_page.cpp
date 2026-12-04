@@ -15,6 +15,7 @@
 #include "lichii/channel/channel_theme.h"
 #include "lichii/channel/controllers_page.h"
 #include "lichii/channel/players.h"
+#include "lichii/channel/sounds.h"
 #include "lichii/spotlight/theme.h"
 
 namespace Channel {
@@ -316,6 +317,7 @@ void ControllersPage::Pick(int player) {
     if (!editable || player < 0) {
         return;
     }
+    Sounds::Click();
     if (picked < 0) {
         picked = player;
     } else if (picked == player) {
@@ -359,6 +361,7 @@ void ControllersPage::ToggleConnection(int player) {
 }
 
 void ControllersPage::RunAction(int index) {
+    Sounds::Click();
     switch (static_cast<Action>(index)) {
     case Action::Connection:
         ToggleConnection(selected);
@@ -387,6 +390,7 @@ bool ControllersPage::event(QEvent* event) {
 void ControllersPage::keyPressEvent(QKeyEvent* event) {
     focus_player = -1;
     const int count = static_cast<int>(Action::Count);
+    const int before = selected * 8 + action;
     switch (event->key()) {
     case Qt::Key_Left:
         if (action >= 0) {
@@ -446,6 +450,9 @@ void ControllersPage::keyPressEvent(QKeyEvent* event) {
         QWidget::keyPressEvent(event);
         return;
     }
+    if (selected * 8 + action != before) {
+        Sounds::Hover();
+    }
     update();
     event->accept();
 }
@@ -453,11 +460,15 @@ void ControllersPage::keyPressEvent(QKeyEvent* event) {
 void ControllersPage::mouseMoveEvent(QMouseEvent* event) {
     focus_player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
     const QPoint pos = event->position().toPoint();
+    const int before = selected * 8 + action;
     if (const int card = CardAt(pos); card >= 0) {
         selected = card;
         action = -1;
     } else if (const int a = ActionAt(pos); a >= 0) {
         action = a;
+    }
+    if (selected * 8 + action != before) {
+        Sounds::Hover();
     }
     setCursor(CardAt(pos) >= 0 || ActionAt(pos) >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
     update();

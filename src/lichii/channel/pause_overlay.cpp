@@ -10,6 +10,7 @@
 #include "lichii/channel/channel_theme.h"
 #include "lichii/channel/pause_overlay.h"
 #include "lichii/channel/pointer_layer.h"
+#include "lichii/channel/sounds.h"
 #include "lichii/spotlight/theme.h"
 #include "lichii/util/controller_navigation.h"
 
@@ -144,6 +145,7 @@ void PauseOverlay::Press(int index) {
     if (index < 0 || index >= tiles.size()) {
         return;
     }
+    Sounds::Click();
     switch (tiles[index]) {
     case Tile::Resume:
         emit ResumeRequested();
@@ -180,6 +182,7 @@ void PauseOverlay::keyPressEvent(QKeyEvent* event) {
     focus_player = -1;
     const int count = static_cast<int>(Tiles().size());
     const int columns = confirming ? 2 : 3;
+    const int before = selected;
     switch (event->key()) {
     case Qt::Key_Left:
         selected = std::max(0, selected - 1);
@@ -212,6 +215,9 @@ void PauseOverlay::keyPressEvent(QKeyEvent* event) {
         QWidget::keyPressEvent(event);
         return;
     }
+    if (selected != before) {
+        Sounds::Hover();
+    }
     update();
     event->accept();
 }
@@ -221,6 +227,7 @@ void PauseOverlay::mouseMoveEvent(QMouseEvent* event) {
     const int tile = TileAt(event->position().toPoint());
     if (tile >= 0 && tile != selected) {
         selected = tile;
+        Sounds::Hover();
         update();
     }
     setCursor(tile >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);

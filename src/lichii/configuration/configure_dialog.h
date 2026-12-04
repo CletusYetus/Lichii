@@ -216,6 +216,7 @@ private:
     QCheckBox* pause_menu_chord = nullptr;
     int controls_category = -1;
     QCheckBox* channel_auto_order = nullptr;
+    QCheckBox* channel_sounds = nullptr;
     QVector<UISettings::GameDir> game_dirs;
     QVBoxLayout* folders_layout = nullptr;
     QLabel* folder_summary = nullptr;

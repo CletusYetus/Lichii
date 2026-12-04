@@ -5494,23 +5494,7 @@ void MainWindow::CloseChannelGame() {
 }
 
 void MainWindow::OpenChannelDiscord() {
-    // Lichii has no server of its own: the button opens the invite saved here, asked for once.
-    QString url = QString::fromStdString(UISettings::values.channel_discord_url.GetValue());
-    if (url.isEmpty()) {
-        bool ok = false;
-        url = QInputDialog::getText(this, tr("Discord"),
-                                    tr("Paste the Discord invite link this button should open:"),
-                                    QLineEdit::Normal, QStringLiteral("https://discord.gg/"), &ok)
-                  .trimmed();
-        const QUrl parsed(url, QUrl::StrictMode);
-        if (!ok || !parsed.isValid() || parsed.scheme() != QStringLiteral("https") ||
-            parsed.host().isEmpty() || url == QStringLiteral("https://discord.gg/")) {
-            return;
-        }
-        UISettings::values.channel_discord_url = url.toStdString();
-        config->SaveAllValues();
-    }
-    QDesktopServices::openUrl(QUrl(url));
+    QDesktopServices::openUrl(QUrl(QStringLiteral("https://discord.gg/NzCM9rtzh9")));
 }
 
 void MainWindow::LaunchFromChannel(const QString& path, u64 program_id) {

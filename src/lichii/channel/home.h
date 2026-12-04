@@ -136,6 +136,9 @@ private:
     bool HasOverlay() const;
     void TickEffects();
     void ForwardToDialog(Qt::Key key);
+    // What has the focus, as one number; a change plays the hover sound.
+    qint64 FocusKey() const;
+    void NoteFocus();
     void ScheduleEffect(TileEffect& effect, qint64 now);
 
     GameList* games;
@@ -167,6 +170,7 @@ private:
     QTimer effect_timer;
     QElapsedTimer effect_clock;
     bool was_animating = false;
+    qint64 last_focus_key = -1;
 };
 
 // The full-page preview of one game: art, title, playtime and Play / Settings / Back.

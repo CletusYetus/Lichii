@@ -8,6 +8,7 @@
 
 #include "common/input.h"
 #include "common/param_package.h"
+#include "common/settings.h"
 #include "common/settings_input.h"
 #include "hid_core/frontend/input_converter.h"
 #include "input_common/main.h"
@@ -46,9 +47,31 @@ bool IsPadEngine(const std::string& engine) {
     return engine == "sdl" || engine == "joycon";
 }
 
+// The player whose Controls mapping uses this device, or nullptr.
+const Settings::PlayerInput* MappingFor(const Common::ParamPackage& device) {
+    for (const auto& player : Settings::values.players.GetValue()) {
+        const Common::ParamPackage a(player.buttons[Settings::NativeButton::A]);
+        if (a.Get("engine", "") == device.Get("engine", "") &&
+            a.Get("guid", "") == device.Get("guid", "") &&
+            a.Get("port", 0) == device.Get("port", 0)) {
+            return &player;
+        }
+    }
+    return nullptr;
+}
+
+// Changes when the device or its mapping changes, so the inputs are made again.
 std::string KeyOf(const Common::ParamPackage& device) {
-    return device.Get("engine", "") + '|' + device.Get("guid", "") + '|' +
-           device.Get("guid2", "") + '|' + std::to_string(device.Get("port", 0));
+    std::string key = device.Get("engine", "") + '|' + device.Get("guid", "") + '|' +
+                      device.Get("guid2", "") + '|' + std::to_string(device.Get("port", 0));
+    if (const auto* player = MappingFor(device)) {
+        for (const auto& [native, bit] : MenuButtons) {
+            key += '|' + player->buttons[native];
+        }
+        key += '|' + player->analogs[Settings::NativeAnalog::LStick] + '|' +
+               player->analogs[Settings::NativeAnalog::RStick];
+    }
+    return key;
 }
 
 } // namespace
@@ -85,10 +108,22 @@ void PadReader::Refresh() {
         state->pad.guid = params.Get("guid", "");
         state->pad.port = params.Get("port", 0);
 
-        const auto buttons = input->GetButtonMappingForDevice(params);
+        // The menu follows the buttons set in Settings > Controls for this controller, and the
+        // driver's own layout for one that no player uses.
+        const Settings::PlayerInput* mapping = MappingFor(params);
+        auto buttons = input->GetButtonMappingForDevice(params);
+        auto analogs = input->GetAnalogMappingForDevice(params);
+        if (mapping != nullptr) {
+            for (const auto& [native, bit] : MenuButtons) {
+                buttons.insert_or_assign(native, Common::ParamPackage(mapping->buttons[native]));
+            }
+            for (const auto native : {Settings::NativeAnalog::LStick, Settings::NativeAnalog::RStick}) {
+                analogs.insert_or_assign(native, Common::ParamPackage(mapping->analogs[native]));
+            }
+        }
         for (const auto& [native, bit] : MenuButtons) {
             const auto it = buttons.find(native);
-            if (it == buttons.end()) {
+            if (it == buttons.end() || it->second.Get("engine", "").empty()) {
                 continue;
             }
             auto button = Common::Input::CreateInputDevice(it->second);
@@ -104,10 +139,9 @@ void PadReader::Refresh() {
             state->inputs.push_back(std::move(button));
         }
 
-        const auto analogs = input->GetAnalogMappingForDevice(params);
         for (const auto native : {Settings::NativeAnalog::LStick, Settings::NativeAnalog::RStick}) {
             const auto it = analogs.find(native);
-            if (it == analogs.end()) {
+            if (it == analogs.end() || it->second.Get("engine", "").empty()) {
                 continue;
             }
             auto stick = Common::Input::CreateInputDevice(it->second);
