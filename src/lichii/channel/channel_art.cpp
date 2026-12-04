@@ -24,6 +24,7 @@ namespace {
 
 constexpr std::array AnimatedSuffixes{"gif", "webp"};
 constexpr std::array BackgroundSuffixes{"gif", "webp", "png", "jpg", "jpeg", "bmp"};
+constexpr std::array MusicSuffixes{"mp3", "wav", "wma", "m4a", "aac"};
 
 QString Folder() {
     return QString::fromStdString(Common::FS::PathToUTF8String(
@@ -164,6 +165,29 @@ void ClearAnimated(u64 program_id, Slot slot) {
         RemoveAll(Stem(program_id, slot), AnimatedSuffixes);
     }
     Player::Instance().Reload();
+}
+
+QString MusicStem(u64 program_id) {
+    return Folder() + QStringLiteral("/%1_music")
+                          .arg(QString::fromStdString(fmt::format("{:016X}", program_id)));
+}
+
+QString MusicPath(u64 program_id) {
+    return program_id == 0 ? QString{} : Existing(MusicStem(program_id), MusicSuffixes);
+}
+
+bool SetMusic(u64 program_id, const QString& source) {
+    return program_id != 0 && CopyTo(MusicStem(program_id), MusicSuffixes, source);
+}
+
+void ClearMusic(u64 program_id) {
+    if (program_id != 0) {
+        RemoveAll(MusicStem(program_id), MusicSuffixes);
+    }
+}
+
+QString MusicFilter() {
+    return QObject::tr("Music (*.mp3 *.wav *.wma *.m4a *.aac);;All Files (*)");
 }
 
 QString BackgroundPath() {

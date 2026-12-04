@@ -5,9 +5,9 @@
 
 #include <fmt/format.h>
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
-#include <QFileDialog>
 #include <QFileInfo>
 #include <QKeyEvent>
 #include <QMessageBox>
@@ -22,12 +22,14 @@
 #include "common/settings.h"
 #include "common/string_util.h"
 #include "core/hle/service/acc/profile_manager.h"
+#include "lichii/channel/canvas.h"
 #include "lichii/channel/channel_art.h"
 #include "lichii/channel/channel_theme.h"
+#include "lichii/channel/motion.h"
+#include "lichii/channel/pickers.h"
 #include "lichii/channel/sounds.h"
 #include "lichii/channel/users_page.h"
 #include "lichii/spotlight/theme.h"
-#include "lichii/util/limitable_input_dialog.h"
 
 namespace Channel {
 
@@ -176,21 +178,21 @@ bool UsersPage::IsAddCard(int card) const {
 QRectF UsersPage::CardRect(int card) const {
     const int count = std::max(1, CardCount());
     const qreal gap = 22;
-    const qreal size = std::clamp((width() - 96.0 - gap * (count - 1)) / count, 90.0, 170.0);
+    const qreal size = std::clamp((Canvas::Width(this) - 96.0 - gap * (count - 1)) / count, 90.0, 170.0);
     const qreal total = size * count + gap * (count - 1);
-    const qreal top = std::max(130.0, height() * 0.32);
-    return QRectF((width() - total) / 2 + card * (size + gap), top, size, size + 44);
+    const qreal top = std::max(130.0, Canvas::Height(this) * 0.32);
+    return QRectF((Canvas::Width(this) - total) / 2 + card * (size + gap), top, size, size + 44);
 }
 
 QRectF UsersPage::ActionRect(int index) const {
     const int count = static_cast<int>(Action::Count);
     const qreal gap = 16;
-    const qreal w = std::clamp((width() - 64.0 - gap * (count - 1)) / count, 120.0, 250.0);
+    const qreal w = std::clamp((Canvas::Width(this) - 64.0 - gap * (count - 1)) / count, 120.0, 250.0);
     const qreal h = 60;
     const qreal total = w * count + gap * (count - 1);
     const QRectF card = CardRect(0);
-    const qreal y = std::min(card.bottom() + 70, height() - h - 48);
-    return QRectF((width() - total) / 2 + index * (w + gap), y, w, h);
+    const qreal y = std::min(card.bottom() + 70, Canvas::Height(this) - h - 48);
+    return QRectF((Canvas::Width(this) - total) / 2 + index * (w + gap), y, w, h);
 }
 
 int UsersPage::CardAt(QPoint position) const {
@@ -266,19 +268,49 @@ void UsersPage::ChangePicture() {
     if (!uuid) {
         return;
     }
-    const QString path = QFileDialog::getOpenFileName(this, tr("Choose a picture"), QString{},
-                                                      Art::Filter());
-    if (path.isEmpty() || !Art::ConfirmLarge(this, path)) {
-        return;
+    // A grid of the user's pictures, so a controller can pick one; it also opens the browser.
+    auto* picker = new PicturePicker(this);
+    connect(picker, &PicturePicker::Cancelled, this, &UsersPage::CloseChild);
+    connect(picker, &PicturePicker::Chosen, this, [this, uuid = *uuid](const QString& path) {
+        if (!Art::ConfirmLarge(this, path)) {
+            return;
+        }
+        const QImage image = Art::Load(path, QSize(1024, 1024));
+        if (image.isNull() || !Users::SaveAvatar(uuid, image)) {
+            QMessageBox::warning(this, tr("Picture not changed"),
+                                 tr("That picture couldn't be read or saved."));
+            return;
+        }
+        CloseChild();
+        emit Changed();
+    });
+    OpenChild(picker);
+}
+
+void UsersPage::OpenChild(QWidget* widget) {
+    CloseChild();
+    child = widget;
+    widget->setGeometry(rect());
+    widget->show();
+    widget->raise();
+    widget->setFocus();
+    Motion::FadeIn(widget);
+}
+
+void UsersPage::CloseChild() {
+    if (child) {
+        Motion::FadeOutAndDelete(child);
+        child = nullptr;
     }
-    const QImage image = Art::Load(path, QSize(1024, 1024));
-    if (image.isNull() || !Users::SaveAvatar(*uuid, image)) {
-        QMessageBox::warning(this, tr("Picture not changed"),
-                             tr("That picture couldn't be read or saved."));
-        return;
-    }
-    emit Changed();
+    setFocus();
     update();
+}
+
+void UsersPage::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    if (child) {
+        child->setGeometry(rect());
+    }
 }
 
 void UsersPage::ChangeName() {
@@ -289,15 +321,17 @@ void UsersPage::ChangeName() {
     if (!uuid) {
         return;
     }
-    const QString name = LimitableInputDialog::GetText(
-        this, tr("User name"), tr("Enter a name for this user (up to 32 characters):"), 1, 32);
-    if (name.trimmed().isEmpty()) {
-        return;
-    }
-    if (Users::SetName(manager, *uuid, name)) {
-        emit Changed();
-        update();
-    }
+    // An on-screen keyboard, so a controller can type the name. Names hold 32 bytes of UTF-8.
+    auto* entry = new TextEntry(tr("User name"), Users::Name(manager, *uuid), 32, this);
+    connect(entry, &TextEntry::Cancelled, this, &UsersPage::CloseChild);
+    connect(entry, &TextEntry::Accepted, this, [this, uuid = *uuid](const QString& name) {
+        const bool changed = Users::SetName(manager, uuid, name);
+        CloseChild();
+        if (changed) {
+            emit Changed();
+        }
+    });
+    OpenChild(entry);
 }
 
 void UsersPage::DeleteUser() {
@@ -359,6 +393,18 @@ bool UsersPage::event(QEvent* event) {
 }
 
 void UsersPage::keyPressEvent(QKeyEvent* event) {
+    // Controller keys reach this page; a picker over it takes them.
+    // (A key the picker ignores comes back here: don't send it round again.)
+    static bool forwarding = false;
+    if (child) {
+        if (!forwarding) {
+            forwarding = true;
+            QCoreApplication::sendEvent(child, event);
+            forwarding = false;
+        }
+        event->accept();
+        return;
+    }
     const int count = static_cast<int>(Action::Count);
     const bool activate = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter ||
                           event->key() == Qt::Key_Space;
@@ -420,7 +466,7 @@ void UsersPage::leaveEvent(QEvent*) {
 }
 
 void UsersPage::mouseMoveEvent(QMouseEvent* event) {
-    const QPoint pos = event->position().toPoint();
+    const QPoint pos = Canvas::Map(this, event->position());
     hover_card = CardAt(pos);
     hover_action = ActionAt(pos);
     setCursor(hover_card >= 0 || hover_action >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
@@ -431,7 +477,7 @@ void UsersPage::mousePressEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton || age.elapsed() < OpenQuietMs) {
         return;
     }
-    const QPoint pos = event->position().toPoint();
+    const QPoint pos = Canvas::Map(this, event->position());
     if (const int card = CardAt(pos); card >= 0) {
         action = -1;
         PressCard(card);
@@ -444,16 +490,17 @@ void UsersPage::mousePressEvent(QMouseEvent* event) {
 
 void UsersPage::paintEvent(QPaintEvent*) {
     QPainter p(this);
+    Canvas::Begin(p, this);
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
-    Art::PaintBackdrop(p, rect());
+    Art::PaintBackdrop(p, Canvas::Rect(this));
 
     p.setPen(Theme::Ink());
     p.setFont(Spotlight::Font(28, 750));
-    p.drawText(QRectF(0, 28, width(), 40), Qt::AlignCenter, tr("Users"));
+    p.drawText(QRectF(0, 28, Canvas::Width(this), 40), Qt::AlignCenter, tr("Users"));
     p.setPen(Theme::InkSoft());
     p.setFont(Spotlight::Font(14, 550));
-    p.drawText(QRectF(0, 68, width(), 24), Qt::AlignCenter,
+    p.drawText(QRectF(0, 68, Canvas::Width(this), 24), Qt::AlignCenter,
                editable ? tr("Pick the user to play as. Each user keeps its own saves.")
                         : tr("Close the game to switch or change users."));
 
@@ -476,9 +523,9 @@ void UsersPage::paintEvent(QPaintEvent*) {
             p.drawLine(QPointF(c.x() - arm, c.y()), QPointF(c.x() + arm, c.y()));
             p.drawLine(QPointF(c.x(), c.y() - arm), QPointF(c.x(), c.y() + arm));
         } else if (const auto uuid = manager.GetUser(static_cast<std::size_t>(i))) {
-            const int px = static_cast<int>(picture.width() * devicePixelRatioF());
+            const int px = static_cast<int>(picture.width() * (devicePixelRatioF() * Canvas::Scale(this)));
             QImage image = Users::Avatar(*uuid, px);
-            image.setDevicePixelRatio(devicePixelRatioF());
+            image.setDevicePixelRatio((devicePixelRatioF() * Canvas::Scale(this)));
             p.save();
             p.setClipPath(circle);
             p.drawImage(picture, image);

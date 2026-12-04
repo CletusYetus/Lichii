@@ -11,6 +11,7 @@
 #include <QPainter>
 #include <QPainterPath>
 
+#include "lichii/channel/canvas.h"
 #include "lichii/channel/channel_theme.h"
 #include "lichii/channel/style_chooser.h"
 #include "lichii/spotlight/theme.h"
@@ -220,13 +221,13 @@ bool StyleChooser::eventFilter(QObject* watched, QEvent* event) {
 
 QRect StyleChooser::CardRect(int index) const {
     const int count = static_cast<int>(Order.size());
-    const int margin = std::max(24, width() / 20);
-    const int gap = std::max(16, width() / 40);
-    const int card_w = std::min((width() - 2 * margin - gap * (count - 1)) / count, 520);
+    const int margin = std::max(24, Canvas::IWidth(this) / 20);
+    const int gap = std::max(16, Canvas::IWidth(this) / 40);
+    const int card_w = std::min((Canvas::IWidth(this) - 2 * margin - gap * (count - 1)) / count, 520);
     const int card_h = card_w * 9 / 16 + 96;
     const int total = card_w * count + gap * (count - 1);
-    const int left = (width() - total) / 2;
-    const int top = std::max(height() / 2 - card_h / 2 + 10, 150);
+    const int left = (Canvas::IWidth(this) - total) / 2;
+    const int top = std::max(Canvas::IHeight(this) / 2 - card_h / 2 + 10, 150);
     return QRect(left + index * (card_w + gap), top, card_w, card_h);
 }
 
@@ -278,7 +279,7 @@ void StyleChooser::keyPressEvent(QKeyEvent* event) {
 }
 
 void StyleChooser::mouseMoveEvent(QMouseEvent* event) {
-    const int card = CardAt(event->position().toPoint());
+    const int card = CardAt(Canvas::Map(this, event->position()));
     if (card != hovered) {
         hovered = card;
         if (card >= 0) {
@@ -291,22 +292,23 @@ void StyleChooser::mouseMoveEvent(QMouseEvent* event) {
 
 void StyleChooser::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
-        Choose(CardAt(event->position().toPoint()));
+        Choose(CardAt(Canvas::Map(this, event->position())));
     }
 }
 
 void StyleChooser::paintEvent(QPaintEvent*) {
     QPainter p(this);
+    Canvas::Begin(p, this);
     p.setRenderHint(QPainter::Antialiasing);
-    Theme::PaintBackdrop(p, rect());
+    Theme::PaintBackdrop(p, Canvas::Rect(this));
 
     p.setPen(Theme::Ink());
     p.setFont(Spotlight::Font(30, 700));
     const int title_y = std::max(CardRect(0).top() - 120, 24);
-    p.drawText(QRect(0, title_y, width(), 44), Qt::AlignCenter, tr("Choose your home screen"));
+    p.drawText(QRect(0, title_y, Canvas::IWidth(this), 44), Qt::AlignCenter, tr("Choose your home screen"));
     p.setPen(Theme::InkSoft());
     p.setFont(Spotlight::Font(15, 500));
-    p.drawText(QRect(0, title_y + 46, width(), 26), Qt::AlignCenter,
+    p.drawText(QRect(0, title_y + 46, Canvas::IWidth(this), 26), Qt::AlignCenter,
                tr("You can change it any time in Settings → Interface."));
 
     for (int i = 0; i < static_cast<int>(Order.size()); ++i) {
@@ -332,7 +334,7 @@ void StyleChooser::paintEvent(QPaintEvent*) {
 
     p.setPen(Theme::InkSoft());
     p.setFont(Spotlight::Font(13, 500));
-    p.drawText(QRect(0, height() - 48, width(), 24), Qt::AlignCenter,
+    p.drawText(QRect(0, Canvas::IHeight(this) - 48, Canvas::IWidth(this), 24), Qt::AlignCenter,
                tr("Arrows or d-pad to move · Enter or A to choose"));
 }
 

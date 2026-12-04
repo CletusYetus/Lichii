@@ -5,6 +5,7 @@
 
 #include <QElapsedTimer>
 #include <QImage>
+#include <QPointer>
 #include <QString>
 #include <QWidget>
 
@@ -60,6 +61,7 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     enum class Action { Picture, Name, Delete, Done, Count };
@@ -78,6 +80,9 @@ private:
     void ChangeName();
     // Asks first; never the last user.
     void DeleteUser();
+    // Shows a picker over this page (keyboard or pictures) and gives it the keys.
+    void OpenChild(QWidget* widget);
+    void CloseChild();
 
     Service::Account::ProfileManager& manager;
     bool editable = true;
@@ -85,6 +90,7 @@ private:
     int action = -1;  // The action button with the focus, or -1 for the cards.
     int hover_card = -1;
     int hover_action = -1;
+    QPointer<QWidget> child; // The on-screen keyboard or picture picker, while open.
     QElapsedTimer age; // The press that opened the page doesn't also press a card.
 };
 

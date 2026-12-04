@@ -135,6 +135,14 @@ struct Values {
     Setting<bool> channel_auto_order{linkage, true, "channel_auto_order", Category::Ui};
     // Channel: click and hover sounds on the home screen and its pages.
     Setting<bool> channel_sounds{linkage, true, "channel_sounds", Category::Ui};
+    // Channel: pages and menus fade and slide; off shows them at once.
+    Setting<bool> channel_animations{linkage, true, "channel_animations", Category::Ui};
+    // Channel: the logo shakes and opens into the home screen when Lichii starts.
+    Setting<bool> channel_intro{linkage, true, "channel_intro", Category::Ui};
+    // Channel: soft background music on the home screen.
+    Setting<bool> channel_music{linkage, true, "channel_music", Category::Ui};
+    // Channel: a game's own music file plays while its tile is selected.
+    Setting<bool> channel_game_music{linkage, true, "channel_game_music", Category::Ui};
     Setting<bool> show_low_ram_warning{linkage, true, "show_low_ram_warning", Category::Ui};
     Setting<bool> pause_when_in_background{linkage,
                                            false,

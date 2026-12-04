@@ -39,6 +39,15 @@ QString AnimatedPath(u64 program_id, Slot slot);
 bool SetAnimated(u64 program_id, Slot slot, const QString& source);
 void ClearAnimated(u64 program_id, Slot slot);
 
+// The music file set for a game, played on the Channel home while its tile is chosen; or an
+// empty string.
+QString MusicPath(u64 program_id);
+// Copies a music file (MP3, WAV, WMA, M4A) for the game; replaces any earlier one.
+bool SetMusic(u64 program_id, const QString& source);
+void ClearMusic(u64 program_id);
+// The file dialog filter for music files.
+QString MusicFilter();
+
 // The custom Channel background, or an empty string.
 QString BackgroundPath();
 bool SetBackground(const QString& source);

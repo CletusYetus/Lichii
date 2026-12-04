@@ -273,6 +273,11 @@ add_executable(lichii
     channel/channel_theme.h
     channel/controllers_page.cpp channel/controllers_page.h
     channel/users_page.cpp channel/users_page.h
+    channel/pickers.cpp channel/pickers.h
+    channel/intro.cpp channel/intro.h
+    channel/motion.h
+    channel/music.cpp channel/music.h
+    channel/canvas.h
     channel/players.h
     channel/game_state.h
     channel/grid_math.h

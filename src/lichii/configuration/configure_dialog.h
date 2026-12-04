@@ -233,6 +233,10 @@ private:
     QList<ArtworkGame> artwork_games;
     QCheckBox* channel_auto_order = nullptr;
     QCheckBox* channel_sounds = nullptr;
+    QCheckBox* channel_animations = nullptr;
+    QCheckBox* channel_intro = nullptr;
+    QCheckBox* channel_music = nullptr;
+    QCheckBox* channel_game_music = nullptr;
     QVector<UISettings::GameDir> game_dirs;
     QVBoxLayout* folders_layout = nullptr;
     QLabel* folder_summary = nullptr;

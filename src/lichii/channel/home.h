@@ -41,6 +41,7 @@ namespace Channel {
 
 class Banner;
 class ControllersPage;
+class Intro;
 class UsersPage;
 class MultiplayerPanel;
 
@@ -141,6 +142,11 @@ private:
     QRectF UserRect() const;
     QRectF UserNameRect() const;
     QRectF OnlineRect() const;
+    QRectF LogoRect() const;
+    // The logo startup animation, once per start of Lichii (Settings > Startup animation).
+    void StartIntro();
+    // Plays the music of the game whose tile or banner is chosen, if it has one.
+    void PlayChosenMusic();
     int PageCount() const;
     int TileAt(QPoint position) const;
     int BarButtonAt(QPoint position) const;
@@ -178,6 +184,8 @@ private:
     std::function<bool()> input_allowed;
     QList<Tile> tiles;
     QTimer rebuild_timer;
+    // A tile chosen for a moment plays its game's music (Settings > Game music).
+    QTimer music_timer;
     QTimer clock_timer;
     Zone zone = Zone::Grid;
     int selected = 0;        // Tile with the focus while zone is Grid.
@@ -194,6 +202,7 @@ private:
     QPointer<ControllersPage> controllers;
     QPointer<MultiplayerPanel> multiplayer;
     QPointer<UsersPage> users;
+    QPointer<Intro> intro_page;
     // In the header: 0 the user button, 1 the Discord button.
     int top_selected = 1;
     Core::HID::HIDCore& hid_core;

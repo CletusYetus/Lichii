@@ -1485,6 +1485,61 @@ void ConfigurePerGame::BuildArtworkPage(int category) {
                 }
             });
 
+    // A music file for the Channel home to play while this game's tile is chosen.
+    auto* music_side = new QVBoxLayout;
+    music_side->setSpacing(6);
+    music_side->addWidget(SettingsPage::Text(tr("Game music"), 13, 600, true));
+    auto* music_hint = SettingsPage::Text(
+        tr("Plays on the Channel home while this game is selected, in place of the menu music. "
+           "Use the game's soundtrack or any song you have as an MP3, WAV, WMA or M4A file."),
+        12, 400);
+    Spotlight::SetTextColor(music_hint, Color::TextMuted());
+    music_hint->setWordWrap(true);
+    music_side->addWidget(music_hint);
+    auto* music_name = SettingsPage::Text({}, 12, 600);
+    music_side->addWidget(music_name);
+    const auto update_music_name = [this, music_name] {
+        const QString path = Channel::Art::MusicPath(title_id);
+        music_name->setText(path.isEmpty() ? tr("No music set.")
+                                           : tr("Set: %1").arg(QFileInfo(path).suffix().toUpper() +
+                                                               tr(" file")));
+    };
+    update_music_name();
+    auto* music_actions = new QHBoxLayout;
+    music_actions->setSpacing(8);
+    auto* choose_music = new ActionPill(tr("Choose music..."), QStringLiteral("wave-sine"), fill,
+                                        Color::Text());
+    auto* remove_music = new ActionPill(
+        tr("Remove music"), QStringLiteral("trash"),
+        Spotlight::Color::WithAlpha(Spotlight::Color::Destructive(), 0x1f), Color::AccentLight());
+    music_actions->addWidget(choose_music);
+    music_actions->addWidget(remove_music);
+    music_actions->addStretch();
+    music_side->addLayout(music_actions);
+    auto* music_block = new QWidget;
+    music_block->setProperty("spotlightTransparent", true);
+    music_block->setLayout(music_side);
+    music_block->setVisible(title_id != 0);
+    layout->addWidget(music_block);
+    connect(choose_music, &QAbstractButton::clicked, this, [this, update_music_name] {
+        const QString selected = QtCommon::Frontend::GetOpenFileName(
+            tr("Select Music"), QStandardPaths::writableLocation(QStandardPaths::MusicLocation),
+            Channel::Art::MusicFilter());
+        if (selected.isEmpty()) {
+            return;
+        }
+        if (!Channel::Art::SetMusic(title_id, selected)) {
+            QMessageBox::warning(this, tr("Music not set"),
+                                 tr("Select an MP3, WAV, WMA, M4A or AAC file."));
+            return;
+        }
+        update_music_name();
+    });
+    connect(remove_music, &QAbstractButton::clicked, this, [this, update_music_name] {
+        Channel::Art::ClearMusic(title_id);
+        update_music_name();
+    });
+
     layout->addStretch(1);
     settings_page->AddBlock(category, page, tr("Artwork"));
     UpdateIconPreview(shown_icon);

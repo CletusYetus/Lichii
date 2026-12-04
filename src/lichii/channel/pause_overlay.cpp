@@ -7,7 +7,9 @@
 #include <QMouseEvent>
 #include <QPainter>
 
+#include "lichii/channel/canvas.h"
 #include "lichii/channel/channel_theme.h"
+#include "lichii/channel/motion.h"
 #include "lichii/channel/pause_overlay.h"
 #include "lichii/channel/pointer_layer.h"
 #include "lichii/channel/sounds.h"
@@ -41,7 +43,7 @@ PauseOverlay::PauseOverlay(QWidget* anchor_, const QString& game_title,
     }
     intro.setStartValue(0.0);
     intro.setEndValue(1.0);
-    intro.setDuration(180);
+    intro.setDuration(Motion::Ms(180));
     intro.setEasingCurve(QEasingCurve::OutCubic);
     connect(&intro, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
     Reposition();
@@ -87,13 +89,13 @@ QRectF PauseOverlay::TileRect(int index) const {
     const auto count = static_cast<int>(Tiles().size());
     const int columns = confirming ? 2 : 3;
     const int rows = (count + columns - 1) / columns;
-    const qreal w = std::clamp(width() * 0.22, 170.0, 360.0);
-    const qreal h = std::clamp(height() * 0.17, 90.0, 170.0);
-    const qreal gap = std::max(16.0, width() * 0.015);
+    const qreal w = std::clamp(Canvas::Width(this) * 0.22, 170.0, 360.0);
+    const qreal h = std::clamp(Canvas::Height(this) * 0.17, 90.0, 170.0);
+    const qreal gap = std::max(16.0, Canvas::Width(this) * 0.015);
     const qreal total_w = w * columns + gap * (columns - 1);
     const qreal total_h = h * rows + gap * (rows - 1);
-    const qreal left = (width() - total_w) / 2;
-    const qreal top = std::max(140.0, (height() - total_h) / 2 + 30);
+    const qreal left = (Canvas::Width(this) - total_w) / 2;
+    const qreal top = std::max(140.0, (Canvas::Height(this) - total_h) / 2 + 30);
     return QRectF(left + (index % columns) * (w + gap), top + (index / columns) * (h + gap), w, h);
 }
 
@@ -226,7 +228,7 @@ void PauseOverlay::keyPressEvent(QKeyEvent* event) {
 
 void PauseOverlay::mouseMoveEvent(QMouseEvent* event) {
     focus_player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
-    const int tile = TileAt(event->position().toPoint());
+    const int tile = TileAt(Canvas::Map(this, event->position()));
     if (tile >= 0 && tile != selected) {
         selected = tile;
         Sounds::Hover();
@@ -237,7 +239,7 @@ void PauseOverlay::mouseMoveEvent(QMouseEvent* event) {
 
 void PauseOverlay::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
-        Press(TileAt(event->position().toPoint()));
+        Press(TileAt(Canvas::Map(this, event->position())));
     } else if (event->button() == Qt::RightButton) {
         emit ResumeRequested();
     }
@@ -245,20 +247,21 @@ void PauseOverlay::mousePressEvent(QMouseEvent* event) {
 
 void PauseOverlay::paintEvent(QPaintEvent*) {
     QPainter p(this);
+    Canvas::Begin(p, this);
     p.setRenderHint(QPainter::Antialiasing);
     const qreal t = intro.state() == QAbstractAnimation::Running ? intro.currentValue().toReal() : 1.0;
     // Dim the paused frame behind.
-    p.fillRect(rect(), QColor(6, 8, 14, static_cast<int>(185 * t)));
+    p.fillRect(Canvas::Rect(this), QColor(6, 8, 14, static_cast<int>(185 * t)));
     p.setOpacity(t);
 
     p.setPen(QColor(0xf2, 0xf4, 0xf8));
     p.setFont(Spotlight::Font(30, 750));
     const qreal heading = TileRect(0).top() - 110;
-    p.drawText(QRectF(0, heading, width(), 44), Qt::AlignCenter,
+    p.drawText(QRectF(0, heading, Canvas::Width(this), 44), Qt::AlignCenter,
                confirming ? tr("Close %1?").arg(title) : tr("Game paused"));
     p.setPen(QColor(0xa8, 0xae, 0xbc));
     p.setFont(Spotlight::Font(16, 600));
-    p.drawText(QRectF(0, heading + 46, width(), 26), Qt::AlignCenter,
+    p.drawText(QRectF(0, heading + 46, Canvas::Width(this), 26), Qt::AlignCenter,
                confirming ? tr("Unsaved progress will be lost.") : title);
 
     const auto tiles = Tiles();
@@ -296,7 +299,7 @@ void PauseOverlay::paintEvent(QPaintEvent*) {
     p.setOpacity(1.0);
     p.setPen(QColor(0xa8, 0xae, 0xbc));
     p.setFont(Spotlight::Font(13, 550));
-    p.drawText(QRectF(0, height() - 40, width(), 24), Qt::AlignCenter,
+    p.drawText(QRectF(0, Canvas::Height(this) - 40, Canvas::Width(this), 24), Qt::AlignCenter,
                tr("Logo button or B to resume"));
 }
 

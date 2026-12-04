@@ -27,6 +27,7 @@
 #include <QWheelEvent>
 
 #include "frontend_common/play_time_manager.h"
+#include "lichii/channel/canvas.h"
 #include "lichii/channel/channel_art.h"
 #include "lichii/channel/channel_theme.h"
 #include "common/param_package.h"
@@ -45,6 +46,9 @@
 #include <atomic>
 #include "lichii/channel/dialog_keys.h"
 #include "lichii/channel/home.h"
+#include "lichii/channel/intro.h"
+#include "lichii/channel/motion.h"
+#include "lichii/channel/music.h"
 #include "lichii/channel/order.h"
 #include "lichii/channel/sounds.h"
 #include "lichii/game/artwork_image.h"
@@ -368,6 +372,9 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
 
     rebuild_timer.setSingleShot(true);
     rebuild_timer.setInterval(120);
+    music_timer.setSingleShot(true);
+    music_timer.setInterval(700);
+    connect(&music_timer, &QTimer::timeout, this, &Home::PlayChosenMusic);
     connect(&rebuild_timer, &QTimer::timeout, this, &Home::Rebuild);
     auto* model = games->GetModel();
     connect(model, &QAbstractItemModel::rowsInserted, this, &Home::ScheduleRebuild);
@@ -422,6 +429,11 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
             ForwardToDialog(key);
             return;
         }
+        if (intro_page) {
+            // Any button skips the startup animation.
+            intro_page->Skip();
+            return;
+        }
         QWidget* target = controllers   ? static_cast<QWidget*>(controllers.data())
                           : users       ? static_cast<QWidget*>(users.data())
                           : multiplayer ? static_cast<QWidget*>(multiplayer.data())
@@ -465,6 +477,7 @@ void Home::ForwardToDialog(Qt::Key key) {
 }
 
 Home::~Home() {
+    Music::SetHome(false);
     navigation->UnloadController();
 }
 
@@ -559,7 +572,7 @@ Grid::Shape Home::Shape() const {
 }
 
 bool Home::Compact() const {
-    return width() < 1000;
+    return Canvas::Width(this) < 1000;
 }
 
 void Home::UpdateWindowChrome() {
@@ -575,10 +588,12 @@ void Home::UpdateWindowChrome() {
         chrome_width = controls.width() + 10;
         controls_bar->setGeometry(width() - chrome_width, 0, chrome_width,
                                   std::max(controls.height(), 36));
-        const int drag_left = static_cast<int>(UserNameRect().right()) + 8;
-        drag_bar->setGeometry(drag_left, 0,
-                              std::max(0, static_cast<int>(DiscordRect().left()) - 8 - drag_left),
-                              HeaderHeight);
+        const qreal scale = Canvas::Scale(this);
+        const int drag_left = static_cast<int>(UserNameRect().right() * scale) + 8;
+        drag_bar->setGeometry(
+            drag_left, 0,
+            std::max(0, static_cast<int>(DiscordRect().left() * scale) - 8 - drag_left),
+            static_cast<int>(HeaderHeight * scale));
         drag_bar->raise();
         controls_bar->raise();
     }
@@ -590,13 +605,13 @@ int Home::PageCount() const {
 
 QRectF Home::GridArea() const {
     // Tiles sit a little smaller than the space allows, with more room around them.
-    const qreal margin_x = std::max(28.0 + ArrowSize, width() * 0.11);
-    return QRectF(margin_x, HeaderHeight + 8, width() - 2 * margin_x,
-                  height() - BarHeight - HeaderHeight - 72);
+    const qreal margin_x = std::max(28.0 + ArrowSize, Canvas::Width(this) * 0.11);
+    return QRectF(margin_x, HeaderHeight + 8, Canvas::Width(this) - 2 * margin_x,
+                  Canvas::Height(this) - BarHeight - HeaderHeight - 72);
 }
 
 QRectF Home::BarArea() const {
-    return QRectF(0, height() - BarHeight, width(), BarHeight);
+    return QRectF(0, Canvas::Height(this) - BarHeight, Canvas::Width(this), BarHeight);
 }
 
 QRectF Home::TileRect(int slot) const {
@@ -614,12 +629,12 @@ QRectF Home::TileRect(int slot) const {
 
 QRectF Home::ArrowRect(bool left) const {
     const QRectF area = GridArea();
-    const qreal cx = left ? area.left() / 2 : (width() + area.right()) / 2;
+    const qreal cx = left ? area.left() / 2 : (Canvas::Width(this) + area.right()) / 2;
     return QRectF(cx - ArrowSize / 2.0, area.center().y() - ArrowSize / 2.0, ArrowSize, ArrowSize);
 }
 
 QRectF Home::UserRect() const {
-    const qreal margin = std::max(32.0, width() * 0.04);
+    const qreal margin = std::max(32.0, Canvas::Width(this) * 0.04);
     const qreal size = 58;
     return QRectF(margin + 26, 12, size, size);
 }
@@ -631,29 +646,29 @@ QRectF Home::UserNameRect() const {
 
 QRectF Home::OnlineRect() const {
     const QRectF discord = DiscordRect();
-    const qreal w = width() < 640 ? 0 : 150;
+    const qreal w = Canvas::Width(this) < 640 ? 0 : 150;
     return QRectF(discord.left() - 12 - w, discord.top(), w, discord.height());
 }
 
 QRectF Home::DiscordRect() const {
-    const qreal margin = std::max(32.0, width() * 0.04);
-    const qreal w = width() < 640 ? 54 : 150; // Just the bubble on a very narrow window.
+    const qreal margin = std::max(32.0, Canvas::Width(this) * 0.04);
+    const qreal w = Canvas::Width(this) < 640 ? 54 : 150; // Just the bubble on a very narrow window.
     const qreal h = 44;
     // Level with the middle of the user's picture.
-    return QRectF(width() - margin - chrome_width - w, UserRect().center().y() - h / 2, w, h);
+    return QRectF(Canvas::Width(this) - margin - chrome_width / Canvas::Scale(this) - w, UserRect().center().y() - h / 2, w, h);
 }
 
 QRectF Home::BarButtonRect(int button) const {
     const QRectF bar = BarArea();
     const qreal h = 64;
-    const qreal w = std::clamp(width() * 0.12, 120.0, 220.0);
+    const qreal w = std::clamp(Canvas::Width(this) * 0.12, 120.0, 220.0);
     const qreal y = bar.center().y() - h / 2 + 6;
-    const qreal margin = std::max(32.0, width() * 0.04);
+    const qreal margin = std::max(32.0, Canvas::Width(this) * 0.04);
     if (Compact()) {
         // No clock: the four buttons share the bar evenly.
-        const qreal side = std::max(12.0, width() * 0.03);
+        const qreal side = std::max(12.0, Canvas::Width(this) * 0.03);
         const qreal gap = 10;
-        const qreal each = (width() - 2 * side - 3 * gap) / 4;
+        const qreal each = (Canvas::Width(this) - 2 * side - 3 * gap) / 4;
         return QRectF(side + button * (each + gap), y, each, h);
     }
     // Two buttons on each side of the clock.
@@ -663,9 +678,9 @@ QRectF Home::BarButtonRect(int button) const {
     case BarButton::Controllers:
         return QRectF(margin + w + 16, y, w, h);
     case BarButton::AddFolder:
-        return QRectF(width() - margin - 2 * w - 16, y, w, h);
+        return QRectF(Canvas::Width(this) - margin - 2 * w - 16, y, w, h);
     case BarButton::Multiplayer:
-        return QRectF(width() - margin - w, y, w, h);
+        return QRectF(Canvas::Width(this) - margin - w, y, w, h);
     case BarButton::Count:
         break;
     }
@@ -690,6 +705,35 @@ QString Home::BarLabel(int button) const {
 
 QColor Home::FocusColor() const {
     return focus_player >= 0 ? Theme::PlayerColor(focus_player) : Theme::Focus();
+}
+
+QRectF Home::LogoRect() const {
+    constexpr qreal size = 36;
+    return QRectF(UserNameRect().right() + 14, UserRect().center().y() - size / 2, size, size);
+}
+
+void Home::StartIntro() {
+    static bool shown = false;
+    if (shown || !UISettings::values.channel_intro.GetValue()) {
+        return;
+    }
+    shown = true;
+    intro_page = new Intro(LogoRect(), this);
+    intro_page->setGeometry(rect());
+    connect(intro_page, &Intro::Finished, this, [this] {
+        if (intro_page) {
+            Motion::FadeOutAndDelete(intro_page, 220);
+            intro_page = nullptr;
+        }
+        Quiet();
+        if (!HasOverlay()) {
+            setFocus(Qt::OtherFocusReason);
+        }
+        update();
+    });
+    intro_page->show();
+    intro_page->raise();
+    intro_page->setFocus(Qt::OtherFocusReason);
 }
 
 bool Home::HasOverlay() const {
@@ -725,12 +769,15 @@ void Home::Select(int index) {
     if (new_page != page) {
         slide_from = new_page > page ? 1 : -1;
         page = new_page;
+        slide.setDuration(Motion::Ms(220));
         slide.start();
     }
     if (index != selected || zone != Zone::Grid) {
         selected = index;
         grow.stop();
         grow.start();
+        Music::SetGame(0);
+        music_timer.start();
     }
     zone = Zone::Grid;
     update();
@@ -739,6 +786,10 @@ void Home::Select(int index) {
 void Home::SetZone(Zone next) {
     if (zone != next) {
         zone = next;
+        if (next != Zone::Grid && !banner) {
+            music_timer.stop();
+            Music::SetGame(0);
+        }
         update();
     }
 }
@@ -751,6 +802,7 @@ void Home::PageBy(int delta) {
     }
     slide_from = next > page ? 1 : -1;
     page = next;
+    slide.setDuration(Motion::Ms(220));
     slide.start();
     const int entry = Grid::EnterPage(page, selected % Grid::PageSize(shape),
                                       static_cast<int>(tiles.size()), shape);
@@ -851,8 +903,9 @@ bool Home::Quieted() const {
 
 void Home::CloseBanner() {
     if (banner) {
-        banner->deleteLater();
+        Motion::FadeOutAndDelete(banner);
         banner = nullptr;
+        music_timer.start();
         Quiet();
     }
     setFocus(Qt::OtherFocusReason);
@@ -870,7 +923,7 @@ void Home::ShowControllers() {
     connect(controllers, &ControllersPage::InputSettingsRequested, this,
             &Home::ButtonMappingRequested);
     connect(controllers, &ControllersPage::Closed, this, [this] {
-        controllers->deleteLater();
+        Motion::FadeOutAndDelete(controllers);
         controllers = nullptr;
         Quiet();
         overlay_closed.start();
@@ -881,6 +934,7 @@ void Home::ShowControllers() {
         }
     });
     controllers->show();
+    Motion::FadeIn(controllers);
     UpdateWindowChrome();
     controllers->raise();
     controllers->setFocus(Qt::OtherFocusReason);
@@ -893,7 +947,7 @@ void Home::ShowMultiplayer(QMenu* menu) {
     multiplayer = new MultiplayerPanel(menu, this);
     multiplayer->setGeometry(rect());
     connect(multiplayer, &MultiplayerPanel::Closed, this, [this] {
-        multiplayer->deleteLater();
+        Motion::FadeOutAndDelete(multiplayer);
         multiplayer = nullptr;
         Quiet();
         overlay_closed.start();
@@ -901,6 +955,7 @@ void Home::ShowMultiplayer(QMenu* menu) {
         update();
     });
     multiplayer->show();
+    Motion::FadeIn(multiplayer);
     UpdateWindowChrome();
     multiplayer->raise();
     multiplayer->setFocus(Qt::OtherFocusReason);
@@ -928,7 +983,7 @@ void Home::ShowUsers() {
         update();
     });
     connect(users, &UsersPage::Closed, this, [this] {
-        users->deleteLater();
+        Motion::FadeOutAndDelete(users);
         users = nullptr;
         Quiet();
         overlay_closed.start();
@@ -936,6 +991,7 @@ void Home::ShowUsers() {
         update();
     });
     users->show();
+    Motion::FadeIn(users);
     UpdateWindowChrome();
     users->raise();
     users->setFocus(Qt::OtherFocusReason);
@@ -982,12 +1038,16 @@ void Home::OpenBanner(int index) {
     banner->show();
     UpdateWindowChrome();
     banner->setFocus(Qt::OtherFocusReason);
+    music_timer.stop();
+    Music::SetGame(id);
 }
 
 bool Home::event(QEvent* event) {
     if (event->type() == QEvent::WindowActivate) {
         // Back from a settings window or another program: its last press stays there.
         Quiet();
+        // The music settings or a game's music may have changed there.
+        Music::Refresh();
     }
     // Escape belongs to the open banner or panel, not to leaving full screen.
     if (IsEscape(event) && HasOverlay()) {
@@ -1047,14 +1107,14 @@ void Home::keyPressEvent(QKeyEvent* event) {
         case Grid::Exit::Top:
             // Up from the left half reaches the user button, from the right half Discord.
             top_selected = selected / page_size == page &&
-                                   TileRect(slot).center().x() < width() / 2.0
+                                   TileRect(slot).center().x() < Canvas::Width(this) / 2.0
                                ? 0
                                : 1;
             SetZone(Zone::Top);
             break;
         case Grid::Exit::Bar:
             bar_selected = nearest_button(
-                selected / page_size == page ? TileRect(slot).center().x() : width() / 2.0);
+                selected / page_size == page ? TileRect(slot).center().x() : Canvas::Width(this) / 2.0);
             SetZone(Zone::Bar);
             break;
         }
@@ -1169,7 +1229,7 @@ void Home::leaveEvent(QEvent*) {
 void Home::mouseMoveEvent(QMouseEvent* event) {
     // The real mouse is player 1; the pointer layer marks its own events with the player.
     focus_player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
-    const QPoint pos = event->position().toPoint();
+    const QPoint pos = Canvas::Map(this, event->position());
     bool over = true;
     if (const int tile = TileAt(pos); tile >= 0) {
         Select(tile);
@@ -1199,7 +1259,7 @@ void Home::mousePressEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton || Quieted()) {
         return;
     }
-    const QPoint pos = event->position().toPoint();
+    const QPoint pos = Canvas::Map(this, event->position());
     const auto settle = qScopeGuard([this] { last_focus_key = FocusKey(); });
     if (const int tile = TileAt(pos); tile >= 0) {
         Sounds::Click();
@@ -1242,7 +1302,8 @@ void Home::resizeEvent(QResizeEvent* event) {
     for (QWidget* overlay : {static_cast<QWidget*>(banner.data()),
                              static_cast<QWidget*>(controllers.data()),
                              static_cast<QWidget*>(users.data()),
-                             static_cast<QWidget*>(multiplayer.data())}) {
+                             static_cast<QWidget*>(multiplayer.data()),
+                             static_cast<QWidget*>(intro_page.data())}) {
         if (overlay != nullptr) {
             overlay->setGeometry(rect());
         }
@@ -1258,6 +1319,20 @@ void Home::resizeEvent(QResizeEvent* event) {
 void Home::hideEvent(QHideEvent* event) {
     QWidget::hideEvent(event);
     Art::Player::Instance().SetActive(false);
+    music_timer.stop();
+    Music::SetGame(0);
+    Music::SetHome(false);
+}
+
+void Home::PlayChosenMusic() {
+    if (!isVisible()) {
+        return;
+    }
+    if (banner) {
+        return; // The banner set its game when it opened.
+    }
+    const bool on_tile = zone == Zone::Grid && selected >= 0 && selected < tiles.size();
+    Music::SetGame(on_tile ? tiles[selected].program_id : 0);
 }
 
 void Home::CheckPlayerOne(bool startup) {
@@ -1341,6 +1416,9 @@ void Home::showEvent(QShowEvent* event) {
     if (!HasOverlay()) {
         setFocus(Qt::OtherFocusReason);
     }
+    StartIntro();
+    Music::SetHome(true);
+    music_timer.start();
 }
 
 void Home::StartEffect(const QString& key, qint64 now) {
@@ -1421,17 +1499,18 @@ void Home::TickEffects() {
 
 void Home::paintEvent(QPaintEvent*) {
     QPainter p(this);
+    Canvas::Begin(p, this);
     p.setRenderHint(QPainter::Antialiasing);
-    Art::PaintBackdrop(p, rect());
+    Art::PaintBackdrop(p, Canvas::Rect(this));
 
     const auto shape = Shape();
     const int page_size = Grid::PageSize(shape);
     const int pages = PageCount();
     const qreal offset = slide.state() == QAbstractAnimation::Running
-                             ? slide.currentValue().toReal() * slide_from * width() * 0.25
+                             ? slide.currentValue().toReal() * slide_from * Canvas::Width(this) * 0.25
                              : 0.0;
     const QColor focus_color = FocusColor();
-    const qreal margin = std::max(32.0, width() * 0.04);
+    const qreal margin = std::max(32.0, Canvas::Width(this) * 0.04);
     const qint64 now = effect_clock.elapsed();
 
     // Header: the current user and the Lichii logo and name on the left; players online and the
@@ -1445,8 +1524,8 @@ void Home::paintEvent(QPaintEvent*) {
                 manager.GetUserCount() - 1);
             if (const auto uuid = manager.GetUser(index)) {
                 QImage picture = Users::Avatar(
-                    *uuid, static_cast<int>(user.width() * devicePixelRatioF()));
-                picture.setDevicePixelRatio(devicePixelRatioF());
+                    *uuid, static_cast<int>(user.width() * (devicePixelRatioF() * Canvas::Scale(this))));
+                picture.setDevicePixelRatio((devicePixelRatioF() * Canvas::Scale(this)));
                 QPainterPath circle;
                 circle.addEllipse(user);
                 p.save();
@@ -1488,12 +1567,15 @@ void Home::paintEvent(QPaintEvent*) {
             }
         }
 
-        const qreal logo_size = 36;
-        const QRectF logo(UserNameRect().right() + 14, user.center().y() - logo_size / 2,
-                          logo_size, logo_size);
-        p.drawPixmap(logo.toRect(),
-                     QIcon(QStringLiteral(":/img/lichii.ico"))
-                         .pixmap(QSize(int(logo_size), int(logo_size)), devicePixelRatioF()));
+        const QRectF logo = LogoRect();
+        const qreal logo_size = logo.width();
+        // While the startup animation runs, its own logo flies into this place.
+        if (!intro_page) {
+            p.drawPixmap(logo.toRect(),
+                         QIcon(QStringLiteral(":/img/lichii.ico"))
+                             .pixmap(QSize(int(logo_size), int(logo_size)),
+                                     devicePixelRatioF() * Canvas::Scale(this)));
+        }
         p.setPen(Theme::Ink());
         p.setFont(Spotlight::DisplayFont(24));
         p.drawText(QRectF(logo.right() + 12, logo.center().y() - 24, 240, 48),
@@ -1529,7 +1611,7 @@ void Home::paintEvent(QPaintEvent*) {
                 const qreal progress =
                     std::clamp(static_cast<qreal>(now - it->start) / it->duration, 0.0, 1.0);
                 PaintWithEffect(p, r.adjusted(7, 7, -7, -7), 13, PaintEmptyScreen, it->kind,
-                                progress, devicePixelRatioF());
+                                progress, (devicePixelRatioF() * Canvas::Scale(this)));
             }
             continue;
         }
@@ -1566,7 +1648,7 @@ void Home::paintEvent(QPaintEvent*) {
         Theme::PaintGlass(p, frame_rect, 18, Theme::Glass(), edge, focus ? 4.0 : suspended ? 2.5 : 1.5);
         PaintArtWithEffect(p, frame_rect.adjusted(7, 7, -7, -7), tile, 13,
                            suspended ? suspended_frame : QImage{}, kind, progress,
-                           devicePixelRatioF());
+                           (devicePixelRatioF() * Canvas::Scale(this)));
         if (suspended) {
             const QString badge = tr("Suspended");
             p.setFont(Spotlight::Font(12, 700));
@@ -1586,7 +1668,7 @@ void Home::paintEvent(QPaintEvent*) {
                                                         static_cast<int>(selected_rect.width() * 1.4));
         const qreal w = p.fontMetrics().horizontalAdvance(name) + 28;
         QRectF label(selected_rect.center().x() - w / 2, selected_rect.bottom() - 18, w, 34);
-        label.moveLeft(std::clamp(label.left(), 8.0, width() - w - 8.0));
+        label.moveLeft(std::clamp(label.left(), 8.0, Canvas::Width(this) - w - 8.0));
         Theme::PaintGlass(p, label, 17, Theme::Glass(), focus_color, 2);
         p.setPen(Theme::Ink());
         p.drawText(label, Qt::AlignCenter, name);
@@ -1606,7 +1688,7 @@ void Home::paintEvent(QPaintEvent*) {
         p.setPen(Qt::NoPen);
         const QRectF area = GridArea();
         for (int i = 0; i < pages; ++i) {
-            const qreal x = width() / 2.0 + (i - (pages - 1) / 2.0) * 18;
+            const qreal x = Canvas::Width(this) / 2.0 + (i - (pages - 1) / 2.0) * 18;
             p.setBrush(i == page ? Theme::Ink() : Theme::InkSoft());
             p.drawEllipse(QPointF(x, area.bottom() + 24), i == page ? 5 : 3.5, i == page ? 5 : 3.5);
         }
@@ -1690,7 +1772,7 @@ Banner::Banner(const Tile& tile_, bool suspended_, const QImage& frame_, const Q
     setMouseTracking(true);
     intro.setStartValue(0.0);
     intro.setEndValue(1.0);
-    intro.setDuration(380);
+    intro.setDuration(Motion::Ms(380));
     intro.setEasingCurve(QEasingCurve::OutCubic);
     connect(&intro, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
     intro.start();
@@ -1717,8 +1799,8 @@ QList<Banner::Button> Banner::Buttons() const {
 }
 
 QRectF Banner::ScreenRect() const {
-    const qreal margin = std::max(48.0, width() * 0.08);
-    return QRectF(margin, 40, width() - 2 * margin, height() * 0.6);
+    const qreal margin = std::max(48.0, Canvas::Width(this) * 0.08);
+    return QRectF(margin, 40, Canvas::Width(this) - 2 * margin, Canvas::Height(this) * 0.6);
 }
 
 QRectF Banner::ButtonRect(int index) const {
@@ -1726,25 +1808,25 @@ QRectF Banner::ButtonRect(int index) const {
     if (index < 0 || index >= buttons.size()) {
         return {};
     }
-    const qreal margin = std::max(48.0, width() * 0.08);
-    const qreal big_w = std::clamp(width() * 0.2, 110.0, 340.0);
-    const qreal big_h = width() < 800 ? 60 : 80;
-    const qreal y = height() - big_h - std::max(30.0, height() * 0.045);
+    const qreal margin = std::max(48.0, Canvas::Width(this) * 0.08);
+    const qreal big_w = std::clamp(Canvas::Width(this) * 0.2, 110.0, 340.0);
+    const qreal big_h = Canvas::Width(this) < 800 ? 60 : 80;
+    const qreal y = Canvas::Height(this) - big_h - std::max(30.0, Canvas::Height(this) * 0.045);
     switch (buttons[index]) {
     case Button::Back:
         return QRectF(margin, y, big_w, big_h);
     case Button::Play:
-        return QRectF(width() - margin - big_w, y, big_w, big_h);
+        return QRectF(Canvas::Width(this) - margin - big_w, y, big_w, big_h);
     case Button::Settings:
     case Button::Close: {
         // The smaller buttons share the middle of the shelf.
         const int small = suspended ? 2 : 1;
         const int at = buttons[index] == Button::Settings ? 0 : 1;
-        const qreal w = std::clamp(width() * 0.13, 90.0, 230.0);
-        const qreal h = width() < 800 ? 48 : 60;
+        const qreal w = std::clamp(Canvas::Width(this) * 0.13, 90.0, 230.0);
+        const qreal h = Canvas::Width(this) < 800 ? 48 : 60;
         const qreal gap = 18;
         const qreal total = w * small + gap * (small - 1);
-        return QRectF((width() - total) / 2 + at * (w + gap), y + (big_h - h) / 2, w, h);
+        return QRectF((Canvas::Width(this) - total) / 2 + at * (w + gap), y + (big_h - h) / 2, w, h);
     }
     }
     return {};
@@ -1841,7 +1923,7 @@ void Banner::keyPressEvent(QKeyEvent* event) {
 
 void Banner::mouseMoveEvent(QMouseEvent* event) {
     focus_player = event->spontaneous() ? 0 : parentWidget()->property("channelPointerPlayer").toInt();
-    const int b = ButtonAt(event->position().toPoint());
+    const int b = ButtonAt(Canvas::Map(this, event->position()));
     setCursor(b >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
     if (b >= 0 && b != selected) {
         selected = b;
@@ -1852,7 +1934,7 @@ void Banner::mouseMoveEvent(QMouseEvent* event) {
 
 void Banner::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
-        if (const int b = ButtonAt(event->position().toPoint()); b >= 0 && age.elapsed() >= QuietMs) {
+        if (const int b = ButtonAt(Canvas::Map(this, event->position())); b >= 0 && age.elapsed() >= QuietMs) {
             Press(b);
         }
     } else if (event->button() == Qt::RightButton || event->button() == Qt::BackButton) {
@@ -1862,6 +1944,7 @@ void Banner::mousePressEvent(QMouseEvent* event) {
 
 void Banner::paintEvent(QPaintEvent*) {
     QPainter p(this);
+    Canvas::Begin(p, this);
     p.setRenderHint(QPainter::Antialiasing);
     const qreal t = intro.state() == QAbstractAnimation::Running ? intro.currentValue().toReal() : 1.0;
     const qreal d = drift.currentValue().toReal();
@@ -1870,8 +1953,8 @@ void Banner::paintEvent(QPaintEvent*) {
         focus_player >= 0 ? Theme::PlayerColor(focus_player) : Theme::Focus();
 
     // The room: the Channel backdrop, a little darker, so the set stands out.
-    Art::PaintBackdrop(p, rect());
-    p.fillRect(rect(), Theme::Light() ? QColor(0x1a, 0x2a, 0x40, static_cast<int>(18 * t))
+    Art::PaintBackdrop(p, Canvas::Rect(this));
+    p.fillRect(Canvas::Rect(this), Theme::Light() ? QColor(0x1a, 0x2a, 0x40, static_cast<int>(18 * t))
                                       : QColor(0, 0, 0, static_cast<int>(70 * t)));
 
     // The set grows out of the tile it was opened from.
@@ -1962,10 +2045,10 @@ void Banner::paintEvent(QPaintEvent*) {
 
     p.setOpacity(t);
     // Title and playtime under the set.
-    const qreal margin = std::max(48.0, width() * 0.08);
+    const qreal margin = std::max(48.0, Canvas::Width(this) * 0.08);
     p.setPen(Theme::Ink());
     p.setFont(Spotlight::Font(32, 750));
-    const QRectF title(margin, target.bottom() + bezel + 14, width() - 2 * margin, 46);
+    const QRectF title(margin, target.bottom() + bezel + 14, Canvas::Width(this) - 2 * margin, 46);
     p.drawText(title, Qt::AlignHCenter | Qt::AlignVCenter,
                p.fontMetrics().elidedText(tile.title, Qt::ElideRight, static_cast<int>(title.width())));
     QString detail = playtime_text;
@@ -1975,19 +2058,19 @@ void Banner::paintEvent(QPaintEvent*) {
     if (!detail.isEmpty()) {
         p.setPen(Theme::InkSoft());
         p.setFont(Spotlight::Font(16, 600));
-        p.drawText(QRectF(margin, title.bottom(), width() - 2 * margin, 26), Qt::AlignCenter,
+        p.drawText(QRectF(margin, title.bottom(), Canvas::Width(this) - 2 * margin, 26), Qt::AlignCenter,
                    detail);
     }
 
     // The shelf the buttons sit on, curved like the home screen's bar.
     {
         const qreal top = ButtonRect(0).top() - 26;
-        const QRectF shelf_rect(0, top, width(), height() - top);
+        const QRectF shelf_rect(0, top, Canvas::Width(this), Canvas::Height(this) - top);
         QPainterPath shelf;
         shelf.moveTo(shelf_rect.left(), shelf_rect.top() + 20);
-        shelf.cubicTo(width() * 0.3, shelf_rect.top() + 20, width() * 0.35, shelf_rect.top(),
-                      width() / 2.0, shelf_rect.top());
-        shelf.cubicTo(width() * 0.65, shelf_rect.top(), width() * 0.7, shelf_rect.top() + 20,
+        shelf.cubicTo(Canvas::Width(this) * 0.3, shelf_rect.top() + 20, Canvas::Width(this) * 0.35, shelf_rect.top(),
+                      Canvas::Width(this) / 2.0, shelf_rect.top());
+        shelf.cubicTo(Canvas::Width(this) * 0.65, shelf_rect.top(), Canvas::Width(this) * 0.7, shelf_rect.top() + 20,
                       shelf_rect.right(), shelf_rect.top() + 20);
         shelf.lineTo(shelf_rect.bottomRight());
         shelf.lineTo(shelf_rect.bottomLeft());
@@ -2047,9 +2130,9 @@ MultiplayerPanel::MultiplayerPanel(QMenu* menu, QWidget* parent) : QWidget(paren
 }
 
 QRectF MultiplayerPanel::PanelRect() const {
-    const qreal w = std::clamp(width() * 0.42, 380.0, 620.0);
+    const qreal w = std::clamp(Canvas::Width(this) * 0.42, 380.0, 620.0);
     const qreal h = 110 + 64.0 * std::max<qsizetype>(1, actions.size()) + 80;
-    return QRectF((width() - w) / 2, (height() - h) / 2, w, h);
+    return QRectF((Canvas::Width(this) - w) / 2, (Canvas::Height(this) - h) / 2, w, h);
 }
 
 QRectF MultiplayerPanel::RowRect(int index) const {
@@ -2143,7 +2226,7 @@ void MultiplayerPanel::keyPressEvent(QKeyEvent* event) {
 void MultiplayerPanel::mouseMoveEvent(QMouseEvent* event) {
     focus_player =
         event->spontaneous() ? 0 : parentWidget()->property("channelPointerPlayer").toInt();
-    const int row = RowAt(event->position().toPoint());
+    const int row = RowAt(Canvas::Map(this, event->position()));
     setCursor(row >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
     if (row >= 0 && row != selected) {
         selected = row;
@@ -2160,17 +2243,18 @@ void MultiplayerPanel::mousePressEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton) {
         return;
     }
-    if (const int row = RowAt(event->position().toPoint()); row >= 0) {
+    if (const int row = RowAt(Canvas::Map(this, event->position())); row >= 0) {
         Trigger(row);
-    } else if (!PanelRect().contains(event->position())) {
+    } else if (!PanelRect().contains(Canvas::Map(this, event->position()))) {
         emit Closed();
     }
 }
 
 void MultiplayerPanel::paintEvent(QPaintEvent*) {
     QPainter p(this);
+    Canvas::Begin(p, this);
     p.setRenderHint(QPainter::Antialiasing);
-    p.fillRect(rect(), Theme::Light() ? QColor(0x1a, 0x2a, 0x40, 60) : QColor(0, 0, 0, 140));
+    p.fillRect(Canvas::Rect(this), Theme::Light() ? QColor(0x1a, 0x2a, 0x40, 60) : QColor(0, 0, 0, 140));
     const QRectF panel = PanelRect();
     Theme::PaintGlass(p, panel, 28, Theme::Glass(), Theme::GlassEdge(), 1.5);
     const QColor focus_color =

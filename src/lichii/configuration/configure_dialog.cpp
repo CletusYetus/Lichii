@@ -1141,6 +1141,18 @@ void ConfigureDialog::ApplyConfiguration() {
     if (channel_sounds != nullptr) {
         UISettings::values.channel_sounds = channel_sounds->isChecked();
     }
+    if (channel_animations != nullptr) {
+        UISettings::values.channel_animations = channel_animations->isChecked();
+    }
+    if (channel_intro != nullptr) {
+        UISettings::values.channel_intro = channel_intro->isChecked();
+    }
+    if (channel_music != nullptr) {
+        UISettings::values.channel_music = channel_music->isChecked();
+    }
+    if (channel_game_music != nullptr) {
+        UISettings::values.channel_game_music = channel_game_music->isChecked();
+    }
     if (background_tone != nullptr) {
         UISettings::values.background_tone = Spotlight::BackgroundTone();
     }
@@ -2365,6 +2377,40 @@ void ConfigureDialog::BuildGeneral(int general, int library, int controls) {
                             "is pressed"),
                          QStringLiteral("speaker-high"), Color::Accent(),
                          SettingsPage::BindToggle(channel_sounds));
+
+    channel_animations = new QCheckBox(this);
+    channel_animations->hide();
+    channel_animations->setChecked(UISettings::values.channel_animations.GetValue());
+    SettingsPage::AddRow(look_rows, tr("Animations"),
+                         tr("Channel: pages and menus fade and slide in. Off shows them at once"),
+                         QStringLiteral("sparkle"), Color::Accent(),
+                         SettingsPage::BindToggle(channel_animations));
+
+    channel_intro = new QCheckBox(this);
+    channel_intro->hide();
+    channel_intro->setChecked(UISettings::values.channel_intro.GetValue());
+    SettingsPage::AddRow(look_rows, tr("Startup animation"),
+                         tr("Channel: the Lichii logo shakes and opens into the home screen when "
+                            "Lichii starts"),
+                         QStringLiteral("play"), Color::Accent(),
+                         SettingsPage::BindToggle(channel_intro));
+
+    channel_music = new QCheckBox(this);
+    channel_music->hide();
+    channel_music->setChecked(UISettings::values.channel_music.GetValue());
+    SettingsPage::AddRow(look_rows, tr("Menu music"),
+                         tr("Channel: soft background music on the home screen"),
+                         QStringLiteral("wave-sine"), Color::Accent(),
+                         SettingsPage::BindToggle(channel_music));
+
+    channel_game_music = new QCheckBox(this);
+    channel_game_music->hide();
+    channel_game_music->setChecked(UISettings::values.channel_game_music.GetValue());
+    SettingsPage::AddRow(look_rows, tr("Game music"),
+                         tr("Channel: plays the music file you set for a game (Properties, artwork) "
+                            "while its tile is selected"),
+                         QStringLiteral("speaker-high"), Color::Accent(),
+                         SettingsPage::BindToggle(channel_game_music));
 
     // The slider shows brightness, so Light runs it the other way round from the stored tone.
     const int tone_sign = Spotlight::IsLight() ? -1 : 1;

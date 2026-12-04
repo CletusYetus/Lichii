@@ -15,6 +15,7 @@
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
 #include "input_common/main.h"
+#include "lichii/channel/canvas.h"
 #include "lichii/channel/pad_reader.h"
 #include "qt_common/config/qt_config.h"
 #include "lichii/channel/channel_art.h"
@@ -308,11 +309,11 @@ void ControllersPage::SetEditable(bool editable_) {
 }
 
 QRectF ControllersPage::CardRect(int player) const {
-    const qreal margin = std::max(32.0, width() * 0.05);
-    const qreal gap = std::max(14.0, width() * 0.015);
+    const qreal margin = std::max(32.0, Canvas::Width(this) * 0.05);
+    const qreal gap = std::max(14.0, Canvas::Width(this) * 0.015);
     const qreal top = 110;
-    const qreal bottom = height() - 150;
-    const qreal card_w = (width() - 2 * margin - gap * (Columns - 1)) / Columns;
+    const qreal bottom = Canvas::Height(this) - 150;
+    const qreal card_w = (Canvas::Width(this) - 2 * margin - gap * (Columns - 1)) / Columns;
     const qreal card_h = std::min(card_w * 1.05, (bottom - top - gap) / 2);
     const qreal used = card_h * 2 + gap;
     const qreal y0 = top + (bottom - top - used) / 2;
@@ -324,10 +325,10 @@ QRectF ControllersPage::CardRect(int player) const {
 QRectF ControllersPage::ActionRect(int index) const {
     const int count = static_cast<int>(Action::Count);
     const qreal gap = 16;
-    const qreal w = std::clamp((width() - 64.0 - gap * (count - 1)) / count, 120.0, 250.0);
+    const qreal w = std::clamp((Canvas::Width(this) - 64.0 - gap * (count - 1)) / count, 120.0, 250.0);
     const qreal h = 60;
     const qreal total = w * count + gap * (count - 1);
-    return QRectF((width() - total) / 2 + index * (w + gap), height() - h - 48, w, h);
+    return QRectF((Canvas::Width(this) - total) / 2 + index * (w + gap), Canvas::Height(this) - h - 48, w, h);
 }
 
 int ControllersPage::CardAt(QPoint position) const {
@@ -824,7 +825,7 @@ void ControllersPage::leaveEvent(QEvent* event) {
 void ControllersPage::mouseMoveEvent(QMouseEvent* event) {
     // Hovering only lights a card or button up; clicking (or the buttons) selects it.
     focus_player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
-    const QPoint pos = event->position().toPoint();
+    const QPoint pos = Canvas::Map(this, event->position());
     const int card = CardAt(pos);
     const int a = card >= 0 ? -1 : ActionAt(pos);
     if (card != hover_card || a != hover_action) {
@@ -839,7 +840,7 @@ void ControllersPage::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void ControllersPage::mousePressEvent(QMouseEvent* event) {
-    const QPoint pos = event->position().toPoint();
+    const QPoint pos = Canvas::Map(this, event->position());
     if (event->button() == Qt::RightButton) {
         StopFind();
         emit Closed();
@@ -874,12 +875,13 @@ void ControllersPage::mousePressEvent(QMouseEvent* event) {
 
 void ControllersPage::paintEvent(QPaintEvent*) {
     QPainter p(this);
+    Canvas::Begin(p, this);
     p.setRenderHint(QPainter::Antialiasing);
-    Art::PaintBackdrop(p, rect());
+    Art::PaintBackdrop(p, Canvas::Rect(this));
 
     p.setPen(Theme::Ink());
     p.setFont(Spotlight::Font(28, 750));
-    p.drawText(QRectF(0, 28, width(), 40), Qt::AlignCenter, tr("Controllers"));
+    p.drawText(QRectF(0, 28, Canvas::Width(this), 40), Qt::AlignCenter, tr("Controllers"));
     p.setPen(Theme::InkSoft());
     p.setFont(Spotlight::Font(14, 550));
     const QString hint = !editable ? tr("Close the game to rearrange players.")
@@ -888,7 +890,7 @@ void ControllersPage::paintEvent(QPaintEvent*) {
                              : tr("Press a button on a controller to join. Click a player to "
                                   "select it, click it again to swap; Enter on a free player "
                                   "connects the keyboard.");
-    p.drawText(QRectF(0, 68, width(), 24), Qt::AlignCenter, hint);
+    p.drawText(QRectF(0, 68, Canvas::Width(this), 24), Qt::AlignCenter, hint);
 
     const auto& players = Settings::values.players.GetValue();
     const QColor focus_color =
@@ -932,7 +934,7 @@ void ControllersPage::paintEvent(QPaintEvent*) {
             p.setBrush(Qt::NoBrush);
             p.drawRoundedRect(r.adjusted(-8, -8, 8, 8), 26, 26);
             p.restore();
-            update(r.adjusted(-12, -12, 12, 12).toAlignedRect());
+            update();
         }
 
         p.setPen(active ? color : Theme::InkSoft());
