@@ -173,12 +173,14 @@ StyleChooser::StyleChooser(Settings::LauncherStyle current, Core::HID::HIDCore& 
     setMouseTracking(true);
     const auto it = std::find(Order.begin(), Order.end(), current);
     selected = it == Order.end() ? 0 : static_cast<int>(it - Order.begin());
+    // Queued: the controller reports presses while holding its own lock, and acting on one
+    // (reconnecting players, opening settings, starting a game) takes that lock again.
     connect(navigation, &ControllerNavigation::TriggerKeyboardEvent, this, [this](Qt::Key key) {
         if (isVisible() && isActiveWindow()) {
             QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
             keyPressEvent(&press);
         }
-    });
+    }, Qt::QueuedConnection);
     if (parent) {
         parent->installEventFilter(this);
         setGeometry(parent->rect());

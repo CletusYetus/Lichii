@@ -28,12 +28,14 @@ PauseOverlay::PauseOverlay(QWidget* anchor_, const QString& game_title,
     setMouseTracking(true);
     pointers->SetEnabledFor([] { return true; });
     pointers->SetEmulationState(Pointer::EmulationState::Paused);
+    // Queued: the controller reports presses while holding its own lock, and acting on one
+    // (reconnecting players, opening settings, starting a game) takes that lock again.
     connect(navigation, &ControllerNavigation::TriggerKeyboardEvent, this, [this](Qt::Key key) {
         if (isVisible()) {
             QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
             keyPressEvent(&press);
         }
-    });
+    }, Qt::QueuedConnection);
     if (QWidget* top = parentWidget()) {
         top->installEventFilter(this);
     }

@@ -399,6 +399,8 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
     connect(&effect_timer, &QTimer::timeout, this, &Home::TickEffects);
     effect_timer.start(250);
 
+    // Queued: the controller reports presses while holding its own lock, and acting on one
+    // (reconnecting players, opening settings, starting a game) takes that lock again.
     connect(navigation, &ControllerNavigation::TriggerKeyboardEvent, this, [this](Qt::Key key) {
         if (!isVisible() || (input_allowed && !input_allowed())) {
             return;
@@ -416,7 +418,7 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
         }
         QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
         QCoreApplication::sendEvent(target, &press);
-    });
+    }, Qt::QueuedConnection);
     Rebuild();
 }
 
