@@ -115,6 +115,16 @@ struct Values {
 
     Setting<bool> first_start{linkage, true, "firstStart", Category::Ui};
     Setting<u32> last_seen_release{linkage, 0, "last_seen_release", Category::Ui};
+    // Which home screen the main window shows: Spotlight (newest grid), Classic or Channel.
+    Setting<Settings::LauncherStyle> launcher_style{linkage, Settings::LauncherStyle::Spotlight,
+                                                    "launcher_style", Category::Ui};
+    // The release the style chooser last appeared in; 0xFFFFFFFF until it was ever shown.
+    Setting<u32> launcher_style_asked_release{linkage, 0xFFFFFFFFu,
+                                              "launcher_style_asked_release", Category::Ui};
+    // Channel: holding Minus and Plus for a second opens the pause menu, like the logo button.
+    Setting<bool> pause_menu_chord{linkage, true, "pause_menu_chord", Category::Ui};
+    // Channel: the tip about Steam and Game Bar taking the logo button was shown.
+    Setting<bool> guide_button_tip_shown{linkage, false, "guide_button_tip_shown", Category::Ui};
     Setting<bool> show_low_ram_warning{linkage, true, "show_low_ram_warning", Category::Ui};
     Setting<bool> pause_when_in_background{linkage,
                                            false,

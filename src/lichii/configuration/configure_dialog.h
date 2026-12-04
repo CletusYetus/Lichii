@@ -8,9 +8,11 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 #include <QDialog>
+#include "common/settings_enums.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/util/vk.h"
 
@@ -207,6 +209,8 @@ private:
     Spotlight::SettingsPage* settings_page = nullptr;
     Spotlight::ToggleSwitch* start_fullscreen = nullptr;
     QSlider* background_tone = nullptr;
+    std::optional<Settings::LauncherStyle> pending_launcher_style;
+    QCheckBox* pause_menu_chord = nullptr;
     QVector<UISettings::GameDir> game_dirs;
     QVBoxLayout* folders_layout = nullptr;
     QLabel* folder_summary = nullptr;

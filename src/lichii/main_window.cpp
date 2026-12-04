@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <tuple>
 #include <utility>
+#include <QStackedLayout>
+#include <QStackedWidget>
 #include <QSysInfo>
 #include <boost/algorithm/string/split.hpp>
 #include "common/fs/path_util.h"
@@ -50,6 +52,14 @@
 #include "lichii/nup_dialogs.h"
 #include "lichii/recommended_settings_dialog.h"
 #include "lichii/shader_warm_dialog.h"
+#include "core/hle/service/am/button_poller.h"
+#include "lichii/channel/game_state.h"
+#include "lichii/channel/home.h"
+#include "lichii/channel/host_checks.h"
+#include "lichii/channel/pause_overlay.h"
+#include "lichii/channel/launcher_style.h"
+#include "lichii/channel/pointer_layer.h"
+#include "lichii/channel/style_chooser.h"
 #include "lichii/spotlight/confirm.h"
 #include "lichii/spotlight/dialog.h"
 #include "lichii/spotlight/fullscreen_hint.h"
@@ -121,6 +131,7 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFileDialog>
+#include <QDateTime>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QGuiApplication>
@@ -763,7 +774,11 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     const auto whats_new_action = WhatsNewDialog::OnStartup(
         build, UISettings::values.last_seen_release.GetValue(), first_start, launching_content,
         LICHII_USE_PENDING_RELEASE_NOTES);
-    if (whats_new_action == WhatsNewDialog::StartupAction::Remember) {
+    // The home screen chooser shows once per release, in place of What's New.
+    const bool ask_launcher_style = Channel::ShouldAskLauncherStyle(
+        build, UISettings::values.launcher_style_asked_release.GetValue(), launching_content);
+    if (whats_new_action == WhatsNewDialog::StartupAction::Remember ||
+        (ask_launcher_style && whats_new_action == WhatsNewDialog::StartupAction::Show)) {
         config->SaveLastSeenRelease(build);
     }
     if (!launch_home) {
@@ -908,7 +923,10 @@ MainWindow::MainWindow(bool has_broken_vulkan)
         }
     }
 
-    if (whats_new_action == WhatsNewDialog::StartupAction::Show) {
+    ApplyLauncherStyle(UISettings::values.launcher_style.GetValue());
+    if (ask_launcher_style) {
+        QTimer::singleShot(0, this, [this] { ShowLauncherStyleChooser(true); });
+    } else if (whats_new_action == WhatsNewDialog::StartupAction::Show) {
         startup_whats_new_pending = true;
         QTimer::singleShot(0, this, &MainWindow::MaybeShowStartupWhatsNew);
     }
@@ -1340,7 +1358,25 @@ void MainWindow::InitializeWidgets() {
                                         .multiplayer = ui->menu_Multiplayer,
                                         .help = ui->menu_Help},
                                        content);
-    ui->horizontalLayout->addWidget(launcher);
+    // The home screens share one slot: Spotlight (upstream's launcher), Basic and Channel.
+    home_stack = new QStackedWidget(content);
+    home_stack->addWidget(launcher);
+    basic_page = new QWidget(home_stack);
+    basic_page->setObjectName(QStringLiteral("basicHome"));
+    auto* basic_layout = new QStackedLayout(basic_page);
+    basic_layout->setContentsMargins(0, 0, 0, 0);
+    home_stack->addWidget(basic_page);
+    ui->horizontalLayout->addWidget(home_stack);
+    guide_timer.setInterval(16);
+    connect(&guide_timer, &QTimer::timeout, this, &MainWindow::PollGuideButton);
+    resume_timer.setInterval(16);
+    connect(&resume_timer, &QTimer::timeout, this, &MainWindow::ResumeWhenButtonsReleased);
+    pointer_layer = new Channel::PointerLayer(QtCommon::system->HIDCore(), ui->centralwidget);
+    pointer_layer->SetEnabledFor([this] {
+        return style_chooser != nullptr ||
+               (channel_home != nullptr && home_stack->isVisible() &&
+                home_stack->currentWidget() == channel_home);
+    });
     connect(launcher, &Spotlight::Launcher::RescanRequested, this, &MainWindow::OnGameListRefresh);
     connect(game_list, &GameList::OpenGameModsRequested, this,
             [this](u64 title_id, const std::string& file_name) {
@@ -3147,7 +3183,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     // Update the GUI
     UpdateStatusButtons();
     if (ui->action_Single_Window_Mode->isChecked()) {
-        launcher->SetInlineEmulation(true);
+        SetHomeInlineEmulation(true);
     }
     status_bar_update_timer.start(500);
     renderer_status_action->setDisabled(true);
@@ -3213,6 +3249,12 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     loading_screen->show();
 
     emulation_running = true;
+    game_paused = false;
+    SetChannelGameState(static_cast<int>(Channel::GameState::State::Running));
+    UpdatePointerState();
+    if (active_launcher_style == Settings::LauncherStyle::Channel) {
+        ShowGuideButtonTip();
+    }
     fullscreen_hint_shown = false;
     update_input_timer.setInterval(default_input_update_timeout);
     if (ui->action_Fullscreen->isChecked()) {
@@ -3447,6 +3489,13 @@ void MainWindow::OnEmulationStopped() {
     }
 
     emulation_running = false;
+    game_paused = false;
+    if (game_suspended) {
+        Settings::values.audio_muted = audio_muted_before_suspend;
+    }
+    game_suspended = false;
+    SetChannelGameState(static_cast<int>(Channel::GameState::State::Stopped));
+    UpdatePointerState();
     update_input_timer.setInterval(idle_input_update_timeout);
     nextendo_version_check.reset();
 
@@ -3483,7 +3532,7 @@ void MainWindow::OnEmulationStopped() {
     render_window->hide();
     loading_screen->hide();
     loading_screen->Clear();
-    launcher->SetInlineEmulation(false);
+    SetHomeInlineEmulation(false);
     tas_action->setText({});
     input_subsystem->GetTas()->Stop();
     OnTasStateChanged();
@@ -4224,7 +4273,12 @@ void MainWindow::OnGameListAddDirectory() {
 }
 
 void MainWindow::OnGameListShowList(bool show) {
+    home_library_available = show;
     launcher->SetLibraryAvailable(show);
+    if (active_launcher_style == Settings::LauncherStyle::Classic && basic_page) {
+        static_cast<QStackedLayout*>(basic_page->layout())
+            ->setCurrentWidget(show ? static_cast<QWidget*>(game_list) : game_list_placeholder);
+    }
 }
 
 void MainWindow::OnGameListOpenPerGameProperties(u64 title_id, const std::string& file) {
@@ -4555,6 +4609,8 @@ void MainWindow::OnStartGame() {
 
     discord_rpc->Update();
     Common::FeralGamemode::Start();
+    game_paused = false;
+    UpdatePointerState();
 }
 
 void MainWindow::OnRestartGame() {
@@ -4576,6 +4632,8 @@ void MainWindow::OnPauseGame() {
     UpdateMenuState();
     AllowOSSleep();
     Common::FeralGamemode::Stop();
+    game_paused = !auto_paused;
+    UpdatePointerState();
 }
 
 void MainWindow::OnPauseContinueGame() {
@@ -4953,7 +5011,7 @@ void MainWindow::ToggleWindowMode() {
         if (emulation_running) {
             render_window->setVisible(true);
             render_window->setFocus();
-            launcher->SetInlineEmulation(true);
+            SetHomeInlineEmulation(true);
         }
 
     } else {
@@ -4964,7 +5022,7 @@ void MainWindow::ToggleWindowMode() {
         if (emulation_running) {
             render_window->setVisible(true);
             render_window->RestoreGeometry();
-            launcher->SetInlineEmulation(false);
+            SetHomeInlineEmulation(false);
         }
     }
 }
@@ -5044,6 +5102,394 @@ void MainWindow::SetGameListMode(Settings::GameListMode mode) {
 
     CheckIconSize();
     game_list->ResetViewMode();
+}
+
+void MainWindow::SetHomeInlineEmulation(bool running) {
+    launcher->SetInlineEmulation(running);
+    home_stack->setVisible(!running);
+    // Spotlight shows itself again when emulation ends; keep it hidden behind another home.
+    if (!running && home_stack->currentWidget() != launcher) {
+        launcher->hide();
+    }
+}
+
+void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
+    const auto show_page = [this](QWidget* page) {
+        home_stack->setCurrentWidget(page);
+        for (int i = 0; i < home_stack->count(); ++i) {
+            // A hidden page stays disabled so its controller navigation can't act unseen.
+            home_stack->widget(i)->setEnabled(home_stack->widget(i) == page);
+        }
+    };
+    const auto show_basic = [this, &show_page] {
+        auto* stack = static_cast<QStackedLayout*>(basic_page->layout());
+        if (stack->indexOf(game_list_placeholder) < 0) {
+            stack->addWidget(game_list_placeholder);
+        }
+        if (stack->indexOf(game_list) < 0) {
+            stack->addWidget(game_list);
+        }
+        stack->setCurrentWidget(home_library_available ? static_cast<QWidget*>(game_list)
+                                                       : game_list_placeholder);
+        launcher->SetMenuBarForced(true);
+        show_page(basic_page);
+        active_launcher_style = Settings::LauncherStyle::Classic;
+    };
+    try {
+        switch (style) {
+        case Settings::LauncherStyle::Classic:
+            show_basic();
+            break;
+        case Settings::LauncherStyle::Channel:
+            if (!channel_home) {
+                channel_home = new Channel::Home(game_list, *play_time_manager,
+                                                 QtCommon::system->HIDCore(), home_stack);
+                // Controller buttons drive the home only while no game is in front of it.
+                channel_home->SetInputAllowed([this] { return !emulation_running || game_suspended; });
+                connect(channel_home, &Channel::Home::LaunchRequested, this,
+                        &MainWindow::LaunchFromChannel);
+                connect(channel_home, &Channel::Home::ResumeRequested, this,
+                        &MainWindow::ResumeSuspended);
+                connect(channel_home, &Channel::Home::CloseSuspendedRequested, this,
+                        &MainWindow::CloseChannelGame);
+                connect(channel_home, &Channel::Home::PerGameSettingsRequested, this,
+                        &MainWindow::OnGameListOpenPerGameProperties);
+                connect(channel_home, &Channel::Home::SettingsRequested, this,
+                        &MainWindow::OnConfigure);
+                connect(channel_home, &Channel::Home::ControllersChanged, this,
+                        [this] { config->SaveAllValues(); });
+                connect(channel_home, &Channel::Home::AddFolderRequested, this,
+                        &MainWindow::OnGameListAddDirectory);
+                connect(channel_home, &Channel::Home::InterfaceRequested, this,
+                        [this] { ShowLauncherStyleChooser(false); });
+                home_stack->addWidget(channel_home);
+            }
+            launcher->AttachLibrary();
+            launcher->SetMenuBarForced(false);
+            show_page(channel_home);
+            channel_home->setFocus(Qt::OtherFocusReason);
+            active_launcher_style = Settings::LauncherStyle::Channel;
+            break;
+        case Settings::LauncherStyle::Spotlight:
+        default:
+            launcher->AttachLibrary();
+            launcher->SetMenuBarForced(false);
+            show_page(launcher);
+            active_launcher_style = Settings::LauncherStyle::Spotlight;
+            break;
+        }
+    } catch (const std::exception& e) {
+        LOG_ERROR(Frontend, "Home screen failed to start ({}), falling back to Basic", e.what());
+        show_basic();
+    }
+    if (UISettings::values.launcher_style.GetValue() != active_launcher_style) {
+        UISettings::values.launcher_style = active_launcher_style;
+    }
+}
+
+void MainWindow::ShowLauncherStyleChooser(bool startup) {
+    if (emulation_running || findChild<Channel::StyleChooser*>()) {
+        return;
+    }
+    home_stack->setEnabled(false);
+    auto* chooser = new Channel::StyleChooser(active_launcher_style, QtCommon::system->HIDCore(),
+                                              centralWidget());
+    style_chooser = chooser;
+    connect(chooser, &Channel::StyleChooser::Chosen, this,
+            [this, startup](Settings::LauncherStyle style) {
+                home_stack->setEnabled(true);
+                const auto build = WhatsNewDialog::ParseBuildTag(Common::g_build_release_tag);
+                const u32 asked = startup
+                                      ? build
+                                      : UISettings::values.launcher_style_asked_release.GetValue();
+                ApplyLauncherStyle(style);
+                config->SaveLauncherStyle(active_launcher_style,
+                                          asked == Channel::NeverAsked ? build : asked);
+            });
+}
+
+void MainWindow::UpdatePointerState() {
+    if (!pointer_layer) {
+        return;
+    }
+    using State = Channel::Pointer::EmulationState;
+    State state = State::Stopped;
+    if (emulation_running) {
+        // Loading and any pause the user didn't ask for count as running: no pointers.
+        state = game_suspended ? State::Suspended : game_paused ? State::Paused : State::Running;
+    }
+    pointer_layer->SetEmulationState(state);
+}
+
+void MainWindow::SetChannelGameState(int state) {
+    using State = Channel::GameState::State;
+    channel_game_state = state;
+    const auto s = static_cast<State>(state);
+    // Lichii takes the logo button only in Channel, and only while a game is open.
+    const bool take_guide =
+        active_launcher_style == Settings::LauncherStyle::Channel && s != State::Stopped;
+    Service::AM::SetHomeButtonTakenByFrontend(take_guide);
+    if (take_guide && s != State::Suspended) {
+        guide_timer.start();
+    } else {
+        guide_timer.stop();
+        guide_was_down = false;
+        chord_since = -1;
+    }
+    if (s == State::Stopped) {
+        resume_timer.stop();
+        if (pause_overlay) {
+            pause_overlay->close();
+        }
+        paused_frame = {};
+        if (channel_home) {
+            channel_home->SetSuspended({}, {});
+            channel_home->SetControllersEditable(true);
+        }
+    }
+}
+
+void MainWindow::PollGuideButton() {
+    auto& hid = QtCommon::system->HIDCore();
+    const bool focused = isActiveWindow() || (pause_overlay && pause_overlay->isActiveWindow()) ||
+                         (render_window && render_window->isActiveWindow());
+    if (!focused) {
+        guide_was_down = false;
+        chord_since = -1;
+        return;
+    }
+    bool guide = false;
+    bool chord = false;
+    constexpr u64 plus = 1ULL << 10;
+    constexpr u64 minus = 1ULL << 11;
+    for (std::size_t i = 0; i <= 8; ++i) {
+        const auto* controller = hid.GetEmulatedControllerByIndex(i);
+        if (!controller || !controller->IsConnected()) {
+            continue;
+        }
+        guide |= controller->GetHomeButtons().home != 0;
+        const u64 buttons = static_cast<u64>(controller->GetNpadButtons().raw);
+        chord |= (buttons & plus) && (buttons & minus);
+    }
+    if (guide && !guide_was_down) {
+        OnGuideButton();
+    }
+    guide_was_down = guide;
+
+    // Fallback that works when another program takes the logo button: hold Minus + Plus.
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (chord && UISettings::values.pause_menu_chord.GetValue()) {
+        if (chord_since < 0) {
+            chord_since = now;
+            chord_fired = false;
+        } else if (!chord_fired && now - chord_since >= 1000) {
+            chord_fired = true;
+            OnGuideButton();
+        }
+    } else {
+        chord_since = -1;
+    }
+}
+
+void MainWindow::OnGuideButton() {
+    using namespace Channel::GameState;
+    const auto from = static_cast<State>(channel_game_state);
+    const auto result = Transition(from, Event::GuidePress);
+    if (result.show_overlay) {
+        OpenPauseOverlay();
+    } else if (from == State::Paused && result.state == State::Running) {
+        ResumeFromPause();
+    }
+}
+
+void MainWindow::OpenPauseOverlay() {
+    if (!emulation_running || pause_overlay) {
+        return;
+    }
+    // The frame behind the overlay becomes the suspended tile's picture if the user goes Home.
+    if (render_window && render_window->isVisible()) {
+        if (QScreen* screen = render_window->screen()) {
+            const QPoint origin = render_window->mapToGlobal(QPoint(0, 0)) - screen->geometry().topLeft();
+            paused_frame = screen->grabWindow(0, origin.x(), origin.y(), render_window->width(),
+                                              render_window->height())
+                               .toImage();
+        }
+    }
+    OnPauseGame();
+    SetChannelGameState(static_cast<int>(Channel::GameState::State::Paused));
+    UpdatePointerState();
+    pause_overlay = new Channel::PauseOverlay(render_window, current_game_title,
+                                              QtCommon::system->HIDCore());
+    connect(pause_overlay, &Channel::PauseOverlay::ResumeRequested, this,
+            &MainWindow::ResumeFromPause);
+    connect(pause_overlay, &Channel::PauseOverlay::HomeRequested, this, &MainWindow::SuspendToHome);
+    connect(pause_overlay, &Channel::PauseOverlay::CloseRequested, this,
+            &MainWindow::CloseChannelGame);
+    connect(pause_overlay, &Channel::PauseOverlay::ConsoleHomeRequested, this, [this] {
+        // Upstream's HOME Button: the game itself gets HOME, after it runs again.
+        ResumeFromPause();
+        QtCommon::system->GetAppletManager().PressHomeButton();
+    });
+    const auto around_dialog = [this](auto&& open) {
+        if (pause_overlay) {
+            pause_overlay->hide();
+        }
+        open();
+        if (pause_overlay) {
+            pause_overlay->show();
+            pause_overlay->Reposition();
+            pause_overlay->activateWindow();
+            pause_overlay->setFocus(Qt::OtherFocusReason);
+        }
+    };
+    connect(pause_overlay, &Channel::PauseOverlay::SettingsRequested, this,
+            [this, around_dialog] { around_dialog([this] { OnConfigure(); }); });
+    connect(pause_overlay, &Channel::PauseOverlay::GameSettingsRequested, this,
+            [this, around_dialog] {
+                around_dialog([this] {
+                    OnGameListOpenPerGameProperties(
+                        QtCommon::system->GetApplicationProcessProgramID(),
+                        current_game_path.toStdString());
+                });
+            });
+}
+
+void MainWindow::ResumeFromPause() {
+    if (pause_overlay) {
+        pause_overlay->close();
+    }
+    if (render_window) {
+        render_window->activateWindow();
+        render_window->setFocus();
+    }
+    // Wait for the press that chose Resume to end, so it never reaches the game.
+    resume_wait_start = QDateTime::currentMSecsSinceEpoch();
+    resume_timer.start();
+}
+
+void MainWindow::ResumeWhenButtonsReleased() {
+    auto& hid = QtCommon::system->HIDCore();
+    bool held = false;
+    for (std::size_t i = 0; i <= 8; ++i) {
+        const auto* controller = hid.GetEmulatedControllerByIndex(i);
+        if (controller && controller->IsConnected()) {
+            held |= static_cast<u64>(controller->GetNpadButtons().raw) != 0 ||
+                    controller->GetHomeButtons().home != 0;
+        }
+    }
+    if (held && QDateTime::currentMSecsSinceEpoch() - resume_wait_start < 1500) {
+        return;
+    }
+    resume_timer.stop();
+    if (!emulation_running) {
+        return;
+    }
+    guide_was_down = true; // A guide press still held must not reopen the overlay.
+    SetChannelGameState(static_cast<int>(Channel::GameState::State::Running));
+    OnStartGame();
+}
+
+void MainWindow::SuspendToHome() {
+    if (pause_overlay) {
+        pause_overlay->close();
+    }
+    if (!emulation_running || !channel_home) {
+        return;
+    }
+    game_suspended = true;
+    // A suspended game never runs in the background: it stays paused and silent.
+    audio_muted_before_suspend = Settings::values.audio_muted.GetValue();
+    Settings::values.audio_muted = true;
+    SetChannelGameState(static_cast<int>(Channel::GameState::State::Suspended));
+    render_window->hide();
+    SetHomeInlineEmulation(false);
+    channel_home->SetSuspended(current_game_path, paused_frame);
+    channel_home->SetControllersEditable(false);
+    activateWindow();
+    channel_home->setFocus(Qt::OtherFocusReason);
+    UpdatePointerState();
+}
+
+void MainWindow::ResumeSuspended() {
+    if (!emulation_running || !game_suspended) {
+        return;
+    }
+    game_suspended = false;
+    Settings::values.audio_muted = audio_muted_before_suspend;
+    channel_home->SetSuspended({}, {});
+    channel_home->SetControllersEditable(true);
+    render_window->show();
+    if (ui->action_Single_Window_Mode->isChecked()) {
+        SetHomeInlineEmulation(true);
+    }
+    SetChannelGameState(static_cast<int>(Channel::GameState::State::Paused));
+    UpdatePointerState();
+    ResumeFromPause();
+}
+
+void MainWindow::CloseChannelGame() {
+    if (pause_overlay) {
+        pause_overlay->close();
+    }
+    if (!emulation_running || shutdown_game_in_progress || shutdown_dialog) {
+        return;
+    }
+    // Asked on the overlay or the banner already, so no second confirmation.
+    play_time_manager->Stop();
+    if (OnShutdownBegin()) {
+        OnShutdownBeginDialog(tr("Returning to the home screen"));
+    } else {
+        OnEmulationStopped();
+    }
+}
+
+void MainWindow::LaunchFromChannel(const QString& path, u64 program_id) {
+    using namespace Channel::GameState;
+    const auto result = Transition(static_cast<State>(channel_game_state), Event::StartOther);
+    if (!result.ask_to_switch) {
+        OnGameListLoadFile(path, program_id);
+        return;
+    }
+    // Only one game runs at a time.
+    QString next_title = QFileInfo(path).completeBaseName();
+    if (Spotlight::ConfirmDialog(this, tr("Switch games"),
+                                 tr("Close %1 and start %2?").arg(current_game_title, next_title),
+                                 tr("Close and start"), QStringLiteral("play"))
+            .exec() != QDialog::Accepted) {
+        return;
+    }
+    if (ConfirmSwitch(State::Suspended).stop_current) {
+        Settings::values.audio_muted = audio_muted_before_suspend;
+        game_suspended = false;
+        ShutdownGame(tr("%1 starts when this finishes").arg(next_title));
+        OnGameListLoadFile(path, program_id);
+    }
+}
+
+void MainWindow::ShowGuideButtonTip() {
+    if (UISettings::values.guide_button_tip_shown.GetValue()) {
+        return;
+    }
+    QStringList takers;
+#ifdef _WIN32
+    if (Channel::HostChecks::SteamRunning()) {
+        takers << tr("Steam: add Lichii as a non-Steam game and turn Steam Input off for it, or "
+                     "turn off \"Guide button focuses Steam\" in Steam's controller settings.");
+    }
+    if (Channel::HostChecks::GameBarTakesGuide()) {
+        takers << tr("Xbox Game Bar: turn off \"Open Game Bar using this button on a "
+                     "controller\" in Windows Settings > Gaming.");
+    }
+#endif
+    if (takers.isEmpty()) {
+        return;
+    }
+    UISettings::values.guide_button_tip_shown = true;
+    Spotlight::StartupPrompt::Notify(
+        this, Spotlight::StartupPrompt::Tone::Info, tr("The logo button opens the pause menu"),
+        tr("Another program may take the controller's logo button first.\n\n%1\n\nHolding "
+           "Minus and Plus for a second always works.")
+            .arg(takers.join(QStringLiteral("\n\n"))));
 }
 
 void MainWindow::SetGridView() {
@@ -5244,6 +5690,10 @@ void MainWindow::OnConfigure() {
         RestoreUIState();
     }
     InitializeHotkeys();
+
+    if (UISettings::values.launcher_style.GetValue() != active_launcher_style) {
+        ApplyLauncherStyle(UISettings::values.launcher_style.GetValue());
+    }
 
     const bool background_tone_restored = restore_background_tone();
     if (background_tone_restored || UISettings::values.theme != old_theme) {
@@ -7106,9 +7556,11 @@ void MainWindow::OnApplicationChanged(u64 program_id) {
 void MainWindow::UpdateWindowTitle(std::string_view title_name, std::string_view title_version,
                                    std::string_view gpu_vendor) {
     static const std::string build_id = std::string{Common::g_build_id};
-    static const std::string lichii_title =
-        fmt::format("{} | {} | {}", std::string{Common::g_build_name},
-                    std::string{Common::g_build_version}, std::string{Common::g_compiler_id});
+    // This test build names itself first so it can't be mistaken for another Lichii.
+    static const std::string lichii_title = fmt::format(
+        "tvscreenlichi (nx2 {}) | {} | {} | {}", std::string_view{Common::g_scm_rev}.substr(0, 10),
+        std::string{Common::g_build_name}, std::string{Common::g_build_version},
+        std::string{Common::g_compiler_id});
 
     const auto override_title =
         fmt::format(fmt::runtime(std::string(Common::g_title_bar_format_idle)), build_id);

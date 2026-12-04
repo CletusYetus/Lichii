@@ -835,6 +835,12 @@ ConfigureDialog::~ConfigureDialog() = default;
 void ConfigureDialog::ApplyConfiguration() {
     general_tab->ApplyConfiguration();
     ui_tab->ApplyConfiguration();
+    if (pending_launcher_style) {
+        UISettings::values.launcher_style = *pending_launcher_style;
+    }
+    if (pause_menu_chord != nullptr) {
+        UISettings::values.pause_menu_chord = pause_menu_chord->isChecked();
+    }
     if (background_tone != nullptr) {
         UISettings::values.background_tone = Spotlight::BackgroundTone();
     }
@@ -2000,6 +2006,40 @@ void ConfigureDialog::BuildGeneral(int general, int library, int controls) {
             });
     SettingsPage::AddRow(look_rows, tr("Look"), tr("Choose the launcher appearance"),
                          QStringLiteral("palette"), Color::Accent(), look);
+
+    // Interface: which home screen the main window shows. Order matches the setting's labels.
+    static constexpr std::array interface_styles{Settings::LauncherStyle::Classic,
+                                                 Settings::LauncherStyle::Spotlight,
+                                                 Settings::LauncherStyle::Channel};
+    auto* interface_style = new Spotlight::SegmentedControl(
+        {tr("Basic"), tr("Lichii"), tr("Channel")}, Spotlight::SegmentedControl::Kind::Accent, 38);
+    pending_launcher_style = UISettings::values.launcher_style.GetValue();
+    for (int i = 0; i < static_cast<int>(interface_styles.size()); ++i) {
+        if (interface_styles[i] == pending_launcher_style) {
+            interface_style->SetCurrentIndex(i);
+        }
+    }
+    connect(interface_style, &Spotlight::SegmentedControl::CurrentChanged, this,
+            [this](int index) {
+                pending_launcher_style = interface_styles[static_cast<std::size_t>(index)];
+            });
+    // A running game keeps its home screen until it closes.
+    const bool game_running = system.IsPoweredOn();
+    interface_style->setEnabled(!game_running);
+    SettingsPage::AddRow(look_rows, tr("Interface"),
+                         game_running ? tr("Close the game to change the home screen")
+                                      : tr("Basic, Lichii or Channel home screen"),
+                         QStringLiteral("squares-four"), Color::Accent(), interface_style);
+
+    // Channel's pause menu also opens when Minus and Plus are held for a second.
+    pause_menu_chord = new QCheckBox(this);
+    pause_menu_chord->hide();
+    pause_menu_chord->setChecked(UISettings::values.pause_menu_chord.GetValue());
+    SettingsPage::AddRow(look_rows, tr("Pause menu shortcut"),
+                         tr("Channel: hold Minus and Plus for a second to open the pause menu, for "
+                            "when another program takes the controller's logo button"),
+                         QStringLiteral("game-controller"), Color::Accent(),
+                         SettingsPage::BindToggle(pause_menu_chord));
 
     // The slider shows brightness, so Light runs it the other way round from the stored tone.
     const int tone_sign = Spotlight::IsLight() ? -1 : 1;

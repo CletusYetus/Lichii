@@ -1,0 +1,77 @@
+// SPDX-FileCopyrightText: Copyright 2026 Lichii Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <array>
+
+#include <QColor>
+#include <QLinearGradient>
+#include <QPainter>
+#include <QPainterPath>
+
+#include "lichii/spotlight/theme.h"
+
+// Colours and drawing helpers shared by the Channel pages. All art is drawn here with QPainter.
+namespace Channel::Theme {
+
+// One colour per player, used for the pointer and that player's controller card.
+inline QColor PlayerColor(int player) {
+    static constexpr std::array<QRgb, 8> colors{
+        0xff3b3b, // P1 red
+        0x3d8bff, // P2 blue
+        0x35c96b, // P3 green
+        0xffd23f, // P4 yellow
+        0xff8a2b, // P5 orange
+        0xa66bff, // P6 purple
+        0x2fd6e6, // P7 cyan
+        0xff6bc1, // P8 pink
+    };
+    return QColor::fromRgb(colors[static_cast<std::size_t>(player) % colors.size()]);
+}
+
+inline bool Light() { return Spotlight::IsLight(); }
+
+inline QColor Backdrop() { return Light() ? QColor(0xee, 0xf1, 0xf5) : QColor(0x14, 0x17, 0x1f); }
+inline QColor BackdropLow() { return Light() ? QColor(0xdd, 0xe2, 0xea) : QColor(0x0c, 0x0e, 0x14); }
+inline QColor Ink() { return Light() ? QColor(0x2a, 0x2f, 0x3a) : QColor(0xf2, 0xf4, 0xf8); }
+inline QColor InkSoft() { return Light() ? QColor(0x5d, 0x64, 0x72) : QColor(0xa8, 0xae, 0xbc); }
+inline QColor Glass() { return Light() ? QColor(255, 255, 255, 235) : QColor(0x24, 0x28, 0x33, 235); }
+inline QColor GlassEdge() { return Light() ? QColor(0xc4, 0xcb, 0xd6) : QColor(255, 255, 255, 46); }
+inline QColor Placeholder() { return Light() ? QColor(255, 255, 255, 120) : QColor(255, 255, 255, 14); }
+inline QColor Highlight() { return QColor(0x4a, 0xb8, 0xff); }
+
+// The soft backdrop behind every Channel page: a vertical wash with faint horizontal lines.
+inline void PaintBackdrop(QPainter& painter, const QRectF& area) {
+    QLinearGradient wash(area.topLeft(), area.bottomLeft());
+    wash.setColorAt(0.0, Backdrop());
+    wash.setColorAt(1.0, BackdropLow());
+    painter.fillRect(area, wash);
+    painter.save();
+    QColor line = Light() ? QColor(0, 0, 0, 10) : QColor(255, 255, 255, 6);
+    painter.setPen(QPen(line, 1));
+    for (qreal y = area.top() + 3; y < area.bottom(); y += 6) {
+        painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
+    }
+    painter.restore();
+}
+
+// A rounded glass panel with a light top edge, the shape of every tile and button.
+inline void PaintGlass(QPainter& painter, const QRectF& rect, qreal radius, const QColor& fill,
+                       const QColor& edge, qreal edge_width = 1.5) {
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    QPainterPath path;
+    path.addRoundedRect(rect, radius, radius);
+    painter.fillPath(path, fill);
+    QLinearGradient shine(rect.topLeft(), rect.bottomLeft());
+    shine.setColorAt(0.0, QColor(255, 255, 255, Light() ? 90 : 34));
+    shine.setColorAt(0.45, QColor(255, 255, 255, 0));
+    painter.fillPath(path, shine);
+    painter.setPen(QPen(edge, edge_width));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawPath(path);
+    painter.restore();
+}
+
+} // namespace Channel::Theme

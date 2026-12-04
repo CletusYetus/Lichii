@@ -53,6 +53,10 @@ public:
     void SetLibraryAvailable(bool available);
     void SetInlineEmulation(bool running);
     void SetInlineFullscreen(bool fullscreen);
+    // Takes the game list and placeholder back after another home screen borrowed them.
+    void AttachLibrary();
+    // Keeps the menu bar shown, for the Basic home screen.
+    void SetMenuBarForced(bool forced);
 
 signals:
     void RescanRequested();
@@ -82,6 +86,8 @@ private:
     LibraryHeader* library;
     QStackedLayout* library_stack;
     QWidget* edges = nullptr;
+    QWidget* placeholder;
+    bool menu_forced = false;
     QAction* pin_menu;
     bool library_available = false;
     bool showing_game = false;
