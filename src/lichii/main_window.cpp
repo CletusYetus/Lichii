@@ -3507,7 +3507,9 @@ void MainWindow::ExitIfEmulationThreadStuck() {
     game_list->SaveInterfaceLayout();
     UISettings::SaveWindowState();
     hotkey_registry.SaveHotkeys();
-    config->SaveAllValues();
+    // The normal shutdown restores the player's Mute after the thread stops; this path never
+    // gets there.
+    SaveConfigKeepingMute();
     LOG_INFO(Frontend, "Settings saved; exiting without emulation cleanup");
     Common::Log::Stop();
     EndProcessNow(0);
