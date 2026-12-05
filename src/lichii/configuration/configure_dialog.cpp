@@ -12,6 +12,7 @@
 #include <tuple>
 #include <utility>
 #include <QAbstractSlider>
+#include <QCalendarWidget>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
@@ -1509,6 +1510,11 @@ void ConfigureDialog::BuildChannel(int category) {
                                                  : QDate(2000, today.month(), today.day()));
     channel_birthday_changed = false;
     connect(channel_birthday, &QDateEdit::dateChanged, this,
+            [this] { channel_birthday_changed = true; });
+    // Picking the day shown (today, while none is set) changes no date, but it is a choice.
+    connect(channel_birthday->calendarWidget(), &QCalendarWidget::clicked, this,
+            [this] { channel_birthday_changed = true; });
+    connect(channel_birthday->calendarWidget(), &QCalendarWidget::activated, this,
             [this] { channel_birthday_changed = true; });
     SettingsPage::AddRow(look, tr("Birthday"),
                          birthday.isValid()

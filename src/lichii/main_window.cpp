@@ -1635,7 +1635,7 @@ void MainWindow::InitializeWidgets() {
                 FlyHighDialog dialog(this);
                 if (dialog.exec() == QDialog::Accepted) {
                     dialog.Apply();
-                    config->SaveAllValues();
+                    SaveConfigKeepingMute();
                     UpdateFrameGenButton();
                 }
             });
@@ -2263,7 +2263,7 @@ void MainWindow::ConnectMenuEvents() {
                 CheckIconSize();
 
                 game_list->UpdateIconSizes();
-                config->SaveAllValues();
+                SaveConfigKeepingMute();
             }
         });
     }

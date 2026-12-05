@@ -7,6 +7,7 @@
 #include <QApplication>
 #include <QFile>
 #include <QFutureWatcher>
+#include <QImageReader>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPixmap>
@@ -289,7 +290,8 @@ void HeroArt::Finish(const Lookup& lookup, const QImage& image, const QStringLis
     // The user's banner changed while this was looked up: a newly picked one is in the cache
     // already, an online find never replaces a picked file, and a picked file read here may have
     // been removed since. Otherwise a picked banner read from its file is shown like any other.
-    const bool picked = QFile::exists(ArtPath(lookup.program_id, CustomExtension));
+    // A picked file that can't be read doesn't hold back the fallback found instead.
+    const bool picked = QImageReader(ArtPath(lookup.program_id, CustomExtension)).canRead();
     if (images.contains(lookup.program_id) || (from_custom ? !picked : picked)) {
         StartNext();
         return;

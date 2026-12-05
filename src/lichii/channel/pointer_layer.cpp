@@ -287,8 +287,11 @@ void PointerLayer::Poll() {
     std::array<bool, MaxPlayers> keyboard_only{};
     for (int i = 0; i < MaxPlayers; ++i) {
         auto* controller = hid_core.GetEmulatedControllerByIndex(static_cast<std::size_t>(i));
+        // The settings record of the controller that feeds this player.
+        auto feed = static_cast<std::size_t>(i);
         if (i == 0 && (!controller || !controller->IsConnected())) {
             controller = hid_core.GetEmulatedControllerByIndex(HandheldIndex);
+            feed = static_cast<std::size_t>(HandheldIndex);
         }
         if (!controller || !controller->IsConnected()) {
             continue;
@@ -309,7 +312,7 @@ void PointerLayer::Poll() {
         in.left_y = static_cast<float>(sticks.left.y) / StickMax;
         in.right_x = static_cast<float>(sticks.right.x) / StickMax;
         in.right_y = static_cast<float>(sticks.right.y) / StickMax;
-        const std::string engine = EngineOf(settings_players[static_cast<std::size_t>(i)]);
+        const std::string engine = EngineOf(settings_players[feed]);
         keyboard_only[static_cast<std::size_t>(i)] = engine.empty() || engine == "keyboard";
     }
 
